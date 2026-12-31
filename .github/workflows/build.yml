@@ -1,0 +1,100 @@
+# Builds and tests the app on every push or manual dispatch. A tag such as v5.6 also makes a GitHub Release with the APK.
+# Signed using the original release keystore provided via repository secrets.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make shell scripts executable
+        run: |
+          find . -type f -name "*.sh" -exec chmod +x {} +
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            aapt aidl apksigner zipalign dalvik-exchange \
+            android-sdk-platform-23 android-framework-res default-jdk-headless \
+            mksh toybox adb fastboot unzip bzip2 xz-utils \
+            android-sdk-libsparse-utils libandroid-json-java
+
+      - name: Test the engine
+        run: |
+          if [ -f ./test/run.sh ]; then
+            sudo -E ./test/run.sh
+          else
+            echo "::warning::./test/run.sh not found. Skipping tests."
+          fi
+
+      - name: Use the version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          sed -i "s/android:versionName=\"[^\"]*\"/android:versionName=\"$v\"/; s/android:versionCode=\"[^\"]*\"/android:versionCode=\"$((GITHUB_RUN_NUMBER + 100))\"/" AndroidManifest.xml
+
+      - name: Build and Sign APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [ -z "${KEYSTORE_B64:-}" ] || [ -z "${KEYSTORE_PASS:-}" ]; then
+            echo "::error::Release keystore is not configured! Both KEYSTORE_B64 and KEYSTORE_PASS secrets must be provided in GitHub Repository Secrets."
+            echo "::error::Refusing to generate a throwaway key, as throwaway keys cannot update existing app installations."
+            exit 1
+          fi
+
+          # Decode Base64 robustly (stripping stray whitespace/newlines). Handle single or double base64 encoding.
+          printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d > "$RUNNER_TEMP/release.jks" 2>/dev/null || \
+          printf '%s' "$KEYSTORE_B64" | openssl base64 -d -A > "$RUNNER_TEMP/release.jks"
+
+          SIZE=$(stat -c%s "$RUNNER_TEMP/release.jks" 2>/dev/null || echo 0)
+          echo "Decoded keystore file size (pass 1): $SIZE bytes"
+
+          # If too small or doesn't look like a keystore (JKS magic 0xFEEDFEED or PKCS12), try double-decode
+          if [ "$SIZE" -lt 500 ] || ! (xxd -l 4 "$RUNNER_TEMP/release.jks" 2>/dev/null | grep -qE 'feedfeed|00000000|3082'); then
+            echo "Result doesn't look like a valid keystore; attempting double base64 decode..."
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d | base64 -d > "$RUNNER_TEMP/release.jks" 2>/dev/null || \
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | openssl base64 -d -A | openssl base64 -d -A > "$RUNNER_TEMP/release.jks"
+            SIZE=$(stat -c%s "$RUNNER_TEMP/release.jks" 2>/dev/null || echo 0)
+            echo "Decoded keystore file size (pass 2): $SIZE bytes"
+          fi
+
+          if [ "$SIZE" -lt 500 ]; then
+            echo "::error::Decoded keystore file size is too small ($SIZE bytes). KEYSTORE_B64 secret may be corrupted or truncated."
+            exit 1
+          fi
+
+          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASS" >/dev/null || {
+            echo "::error::Failed to open keystore with provided KEYSTORE_PASS. Please verify your secret values."
+            exit 1
+          }
+
+          export KEYSTORE="$RUNNER_TEMP/release.jks"
+          export KEYSTORE_PASS="$KEYSTORE_PASS"
+          ./build.sh
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: V60-Toolkit
+          path: V60-Toolkit.apk
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd assets && zip -qr ../V60-PC-Tool.zip pctool)
+          gh release create "$GITHUB_REF_NAME" V60-Toolkit.apk V60-PC-Tool.zip --generate-notes

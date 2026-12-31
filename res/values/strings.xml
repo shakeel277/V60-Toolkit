@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">V60 Toolkit</string>
+    <string name="channel">Backup and flash progress</string>
+    <string name="channel_news">News and automatic backup</string>
+</resources>

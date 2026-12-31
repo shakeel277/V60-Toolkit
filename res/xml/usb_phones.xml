@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phones offering ADB (protocol 1) or fastboot (protocol 3), and Qualcomm's EDL mode, 05c6:9008. -->
+<resources>
+    <usb-device class="255" subclass="66" protocol="1" />
+    <usb-device class="255" subclass="66" protocol="3" />
+    <usb-device vendor-id="1478" product-id="36872" />
+</resources>

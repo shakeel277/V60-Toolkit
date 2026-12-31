@@ -111,7 +111,18 @@
   }
  ],
  "donate": [],
- "update": null,
+ "update": {
+  "version": "5.4",
+  "code": 13,
+  "size": 891297,
+  "file": "V60-Toolkit-13.apk",
+  "sha256": "d5f5c7a72cee387f002f1711437cf88cf82f3596a3a02188bcf33eecc767d56f",
+  "must": false,
+  "text": {
+   "en": "Terminal: join another phone with a USB-C cable and type adb and fastboot commands, without root. adb sideload for ROM and kernel ZIPs, fastboot flash for any image, fastboot boot, getvar and more.\nFlash list: boot, recovery, kernel ZIP, modem, DRM and every other partition by name, for slot A, slot B or both.\nThe app always asks before it flashes.",
+   "ur": "Terminal: dusra phone USB-C cable se lagayein aur adb aur fastboot commands likhein, root ke baghair. ROM aur kernel ZIP ke liye adb sideload, har image ke liye fastboot flash, fastboot boot, getvar aur bohat kuch.\nFlash list: boot, recovery, kernel ZIP, modem, DRM aur har partition apne naam ke sath, slot A, slot B ya dono ke liye.\nFlash se pehle app hamesha poochti he."
+  }
+ },
  "look": {
   "design": "classy",
   "dash": "duo"
@@ -131,6 +142,6 @@
   "load": true
  },
  "v": 1,
- "rev": 1,
- "time": 1798689926899
+ "rev": 2,
+ "time": 1798690093781
 }

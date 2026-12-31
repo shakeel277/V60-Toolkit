@@ -1,0 +1,71 @@
+# Builds and tests the app on every push or manual dispatch. A tag such as v5.6 also makes a GitHub Release with the APK.
+# Signed using the original release keystore provided via repository secrets.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            aapt aidl apksigner zipalign dalvik-exchange \
+            android-sdk-platform-23 android-framework-res default-jdk-headless \
+            mksh toybox adb fastboot unzip bzip2 xz-utils \
+            android-sdk-libsparse-utils libandroid-json-java
+
+      - name: Test the engine
+        run: sudo -E ./test/run.sh
+
+      - name: Use the version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          sed -i "s/android:versionName=\"[^\"]*\"/android:versionName=\"$v\"/; s/android:versionCode=\"[^\"]*\"/android:versionCode=\"$((GITHUB_RUN_NUMBER + 100))\"/" AndroidManifest.xml
+
+      - name: Build and Sign APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [ -z "${KEYSTORE_B64:-}" ] || [ -z "${KEYSTORE_PASS:-}" ]; then
+            echo "::error::Release keystore is not configured! Both KEYSTORE_B64 and KEYSTORE_PASS secrets must be provided in GitHub Repository Secrets."
+            echo "::error::Refusing to generate a throwaway key, as throwaway keys cannot update existing app installations."
+            exit 1
+          fi
+
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASS" >/dev/null || {
+            echo "::error::Failed to verify release keystore with provided KEYSTORE_PASS. Please check secret values."
+            exit 1
+          }
+
+          export KEYSTORE="$RUNNER_TEMP/release.jks"
+          export KEYSTORE_PASS="$KEYSTORE_PASS"
+          ./build.sh
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: V60-Toolkit
+          path: V60-Toolkit.apk
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd assets && zip -qr ../V60-PC-Tool.zip pctool)
+          gh release create "$GITHUB_REF_NAME" V60-Toolkit.apk V60-PC-Tool.zip --generate-notes

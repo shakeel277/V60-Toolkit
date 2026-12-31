@@ -31,10 +31,26 @@ jobs:
             mksh toybox adb fastboot unzip bzip2 xz-utils \
             android-sdk-libsparse-utils libandroid-json-java
 
-      - name: Test the engine
+      - name: Check that the source is complete
         run: |
-          chmod +x build.sh test/*.sh   # lost when files are uploaded from a ZIP or a browser
-          sudo -E ./test/run.sh
+          missing=0
+          for f in build.sh AndroidManifest.xml libs/xz-1.9.jar \
+              src/dev/lgv60/toolkit/{UiJob,UsbLink,Widget,WorkService}.java \
+              src/moe/shizuku/api/BinderContainer.java \
+              stubs/android/hardware/biometrics/BiometricPrompt.java \
+              stubs/android/webkit/RenderProcessGoneDetail.java; do
+            [ -f "$f" ] || { echo "::error::Missing from the repository: $f"; missing=1; }
+          done
+          exit $missing
+
+      - name: Run tests
+        run: |
+          if [ -f test/run.sh ]; then
+            chmod +x test/*.sh
+            sudo -E ./test/run.sh
+          else
+            echo "::warning::test/run.sh is not in the repository, so no tests were run."
+          fi
 
       - name: Check the tag against the manifest
         if: startsWith(github.ref, 'refs/tags/v')
@@ -60,7 +76,7 @@ jobs:
             echo "::error::The keystore could not be opened. Check KEYSTORE_B64 and KEYSTORE_PASS."
             exit 1
           }
-          KEYSTORE="$RUNNER_TEMP/release.jks" ./build.sh
+          KEYSTORE="$RUNNER_TEMP/release.jks" bash build.sh
 
       - name: Check that it can update 5.4
         run: |

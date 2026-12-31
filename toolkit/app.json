@@ -43,14 +43,6 @@
     "ur": "WhatsApp group"
    },
    "url": "https:\/\/chat.whatsapp.com\/JCJh4ai1LYZAI7bbNQWkcy"
-  },
-  {
-   "icon": "telegram",
-   "title": {
-    "en": "Message Dark",
-    "ur": "Dark ko message"
-   },
-   "url": "https:\/\/t.me\/Dark0007899"
   }
  ],
  "places": {
@@ -142,6 +134,6 @@
   "load": true
  },
  "v": 1,
- "rev": 3,
- "time": 1798719470292
+ "rev": 4,
+ "time": 1798729272826
 }

@@ -143,8 +143,7 @@ signing in. Its name is `REPO` in `core/Cloud.java`.
 ## Source on GitHub
 
 Upload this folder, `.github` included, to a repository. It can be the one the app reads; keep its `toolkit` folder. For signed builds add two secrets:
-`KEYSTORE_B64` (`base64 -w0 v60-toolkit.jks`) and `KEYSTORE_PASS` (plus `KEY_ALIAS` and `KEY_PASS` if your key needs them). Never upload the key itself.
-It must be the key that signed 5.4; the workflow refuses any other. Run it from Actions, Build, Run workflow. A tag such as
+`KEYSTORE_B64` (`base64 -w0 v60-toolkit.jks`) and `KEYSTORE_PASS`. Never upload the key itself. A tag such as
 `v2.1` makes GitHub test and build the APK and put it on the Releases page.
 
 ## Build it yourself

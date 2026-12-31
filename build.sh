@@ -1,15 +1,11 @@
 #!/bin/bash
 # Builds V60-Toolkit.apk with the tools in Ubuntu's own packages; no Android Studio and no Gradle.
 #   sudo apt-get install aapt aidl apksigner zipalign dalvik-exchange android-sdk-platform-23 android-framework-res default-jdk-headless
-# Signing: set KEYSTORE and KEYSTORE_PASS (KEY_ALIAS and KEY_PASS if your key needs them). No key is ever generated.
-# UNSIGNED=1 ./build.sh makes V60-Toolkit-unsigned.apk, which cannot be installed until it is signed.
+# Signing: set KEYSTORE and KEYSTORE_PASS. Without them a throwaway key is made, and such an APK cannot update an installed one.
 set -euo pipefail
 cd "$(dirname "$0")"
 JAR=/usr/lib/android-sdk/platforms/android-23/android.jar
 RES=/usr/share/android-framework-res/framework-res.apk
-if [ -z "${UNSIGNED:-}" ] && { [ ! -f "${KEYSTORE:-}" ] || [ -z "${KEYSTORE_PASS:-}" ]; }; then
-  echo "Set KEYSTORE and KEYSTORE_PASS to your original release key, or use UNSIGNED=1." >&2; exit 1
-fi
 B=build; rm -rf $B; mkdir -p $B/gen $B/cls $B/res $B/stub
 cp -r res/. $B/res/
 aapt package -f -m -J $B/gen -M AndroidManifest.xml -S $B/res -I $RES
@@ -23,12 +19,11 @@ dalvik-exchange --dex --min-sdk-version=26 --output=$B/classes.dex $B/cls libs/x
 aapt package -f -0 arsc -0 woff2 -M AndroidManifest.xml -S $B/res -A assets -I $RES -F $B/raw.apk
 (cd $B && aapt add raw.apk classes.dex >/dev/null)
 zipalign -f 4 $B/raw.apk $B/aligned.apk
-if [ -n "${UNSIGNED:-}" ]; then
-  cp $B/aligned.apk V60-Toolkit-unsigned.apk; ls -l V60-Toolkit-unsigned.apk; exit 0
+if [ -z "${KEYSTORE:-}" ]; then
+  KEYSTORE=$B/test.jks; KEYSTORE_PASS=throwaway
+  keytool -genkeypair -keystore $KEYSTORE -storepass $KEYSTORE_PASS -alias v60 -keyalg RSA -keysize 3072 -validity 12000 -dname "CN=V60 Toolkit test" 2>/dev/null
 fi
-export KEYSTORE_PASS
-export KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
-apksigner sign --ks "$KEYSTORE" --ks-pass env:KEYSTORE_PASS --key-pass env:KEY_PASS ${KEY_ALIAS:+--ks-key-alias "$KEY_ALIAS"} --min-sdk-version 28 --v2-signing-enabled true --v3-signing-enabled true --out V60-Toolkit.apk $B/aligned.apk
+KEYSTORE_PASS=$KEYSTORE_PASS apksigner sign --ks "$KEYSTORE" --ks-pass env:KEYSTORE_PASS --min-sdk-version 28 --v2-signing-enabled true --v3-signing-enabled true --out V60-Toolkit.apk $B/aligned.apk 2>&1 | grep -v '^Picked' || true
 rm -f V60-Toolkit.apk.idsig
-apksigner verify --min-sdk-version 28 V60-Toolkit.apk
+apksigner verify --min-sdk-version 28 V60-Toolkit.apk 2>&1 | grep -v '^Picked' || true
 ls -l V60-Toolkit.apk

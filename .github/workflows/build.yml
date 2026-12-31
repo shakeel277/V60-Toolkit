@@ -54,12 +54,21 @@ jobs:
             exit 1
           fi
 
-          # Decode Base64 robustly (stripping any stray whitespace or newlines)
+          # Decode Base64 robustly (stripping stray whitespace/newlines). Handle single or double base64 encoding.
           printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d > "$RUNNER_TEMP/release.jks" 2>/dev/null || \
           printf '%s' "$KEYSTORE_B64" | openssl base64 -d -A > "$RUNNER_TEMP/release.jks"
 
           SIZE=$(stat -c%s "$RUNNER_TEMP/release.jks" 2>/dev/null || echo 0)
-          echo "Decoded keystore file size: $SIZE bytes"
+          echo "Decoded keystore file size (pass 1): $SIZE bytes"
+
+          # If too small or doesn't look like a keystore (JKS magic 0xFEEDFEED or PKCS12), try double-decode
+          if [ "$SIZE" -lt 500 ] || ! (xxd -l 4 "$RUNNER_TEMP/release.jks" 2>/dev/null | grep -qE 'feedfeed|00000000|3082'); then
+            echo "Result doesn't look like a valid keystore; attempting double base64 decode..."
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d | base64 -d > "$RUNNER_TEMP/release.jks" 2>/dev/null || \
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | openssl base64 -d -A | openssl base64 -d -A > "$RUNNER_TEMP/release.jks"
+            SIZE=$(stat -c%s "$RUNNER_TEMP/release.jks" 2>/dev/null || echo 0)
+            echo "Decoded keystore file size (pass 2): $SIZE bytes"
+          fi
 
           if [ "$SIZE" -lt 500 ]; then
             echo "::error::Decoded keystore file size is too small ($SIZE bytes). KEYSTORE_B64 secret may be corrupted or truncated."

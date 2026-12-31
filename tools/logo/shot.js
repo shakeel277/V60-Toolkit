@@ -1,2 +1,0 @@
-const {chromium}=require('playwright'),fs=require('fs');(async()=>{const b=await chromium.launch();const one=async(f,s,o)=>{const p=await b.newPage({viewport:{width:s,height:s}});await p.setContent(`<style>*{margin:0}svg{display:block;width:${s}px;height:${s}px}</style>`+fs.readFileSync(f,'utf8'));await p.screenshot({path:o,omitBackground:true});await p.close()};
-await one('fg.svg',432,'fg.png');await one('bg.svg',432,'bg.png');for(const s of [512,144,96,48])await one('app.svg',s,`app${s}.png`);await b.close()})()

@@ -60,7 +60,7 @@
  },
  "posts": [],
  "notice": {
-  "on": false,
+  "on": true,
   "kind": "info",
   "text": {
    "en": "🎉 Happy New Year 2027!🎉\n\nHello Everyone!\nMay Allah bless you all with happiness and success this year. Ameen 🤲\n\n🙏 Please support us, share our apps & website.\n\n📱 Apps: V60 Toolkit | V60 Dark ROM | ROM Crash Logger | Module Finder\n\n⚡ Download now & give your review in Community ✍️\nYour review is a big support for us ❤️",
@@ -142,6 +142,6 @@
   "load": true
  },
  "v": 1,
- "rev": 2,
- "time": 1798791195545
+ "rev": 3,
+ "time": 1798791219743
 }

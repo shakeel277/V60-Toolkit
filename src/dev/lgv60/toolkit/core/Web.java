@@ -16,6 +16,11 @@ public final class Web {
     public String text() throws IOException { return new String(body, "UTF-8"); }
 
     public static Web send(String method, String url, String token, String json, int max) throws IOException {
+        return send(method, url, token, json, max, "application/vnd.github+json");
+    }
+
+    /** Github-owned raw content reads reuse the same no-token-redirect rule. */
+    public static Web send(String method, String url, String token, String json, int max, String accept) throws IOException {
         HttpURLConnection h;
         try {
             h = (HttpURLConnection) new URL(url).openConnection();
@@ -28,7 +33,7 @@ public final class Web {
                 // The token goes to GitHub's API only, and never along with a redirect.
                 h.setInstanceFollowRedirects(false);
                 h.setRequestProperty("Authorization", "Bearer " + token);
-                h.setRequestProperty("Accept", "application/vnd.github+json");
+                h.setRequestProperty("Accept", accept);
                 h.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
             }
             if (json != null) {

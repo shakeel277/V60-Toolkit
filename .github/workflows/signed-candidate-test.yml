@@ -1,0 +1,98 @@
+# Isolated, owner-approved test branch. No tag, public release or update-feed writes.
+name: Signed candidate test (no release)
+on:
+  push:
+    branches: ['test/v5.7-signed-candidate']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/test/v5.7-signed-candidate'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check original signing key before build
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_B64:-}" ] || [ -z "${KEYSTORE_PASS:-}" ]; then
+            echo "::error::Original signing secrets KEYSTORE_B64 / KEYSTORE_PASS are not configured."
+            exit 1
+          fi
+          umask 077
+          f="$(mktemp "$RUNNER_TEMP/v60-check.XXXXXX")"
+          trap 'rm -f "$f" "$f.info"' EXIT
+          python3 - "$f" <<'PY'
+          import base64, os, sys
+          from pathlib import Path
+          raw = b''.join(os.environ['KEYSTORE_B64'].encode().split())
+          for _ in range(2):
+              try:
+                  raw = base64.b64decode(raw, validate=True)
+              except Exception:
+                  break
+              if len(raw) >= 500 and (raw[:4] == bytes.fromhex('feedfeed') or raw[:2] == bytes.fromhex('3082')):
+                  Path(sys.argv[1]).write_bytes(raw)
+                  break
+          else:
+              pass
+          if Path(sys.argv[1]).stat().st_size < 500:
+              sys.exit('Keystore secret cannot be decoded to valid JKS or PKCS12 data.')
+          PY
+          if ! keytool -list -v -keystore "$f" -storepass:env KEYSTORE_PASS > "$f.info" 2>/dev/null; then
+            echo "::error::The supplied key cannot be opened with KEYSTORE_PASS."
+            exit 1
+          fi
+          if ! awk '/SHA256:/{gsub(/:/,"",$2); print tolower($2)}' "$f.info" | grep -Fxq '677026d29cd9f87281d5fab727f9b1854632d472df56e59ee8d9e15da1d89d27'; then
+            echo "::error::Configured keystore does not contain the original 5.6 signing certificate. No usable upgrade APK can be created."
+            exit 1
+          fi
+          echo "Original certificate found; final APK must also pass independent verification."
+      - name: Make shell scripts executable
+        run: find . -type f -name '*.sh' -exec chmod +x {} +
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends             aapt aidl apksigner zipalign dalvik-exchange             android-sdk-platform-23 android-framework-res default-jdk-headless             mksh toybox adb fastboot unzip bzip2 xz-utils             android-sdk-libsparse-utils libandroid-json-java
+      - name: Test engine and user interface
+        run: |
+          sudo -E ./test/run.sh
+          for f in test/ui/*.test.js test/ui/workspace-render.js test/ui/rom-lab-unit.js; do node "$f"; done
+      - name: Build and sign APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export KEYSTORE="$(mktemp "$RUNNER_TEMP/v60-sign.XXXXXX")"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          python3 - "$KEYSTORE" <<'PY'
+          import base64, os, sys
+          from pathlib import Path
+          raw = b''.join(os.environ['KEYSTORE_B64'].encode().split())
+          for _ in range(2):
+              try:
+                  raw = base64.b64decode(raw, validate=True)
+              except Exception:
+                  break
+              if len(raw) >= 500 and (raw[:4] == bytes.fromhex('feedfeed') or raw[:2] == bytes.fromhex('3082')):
+                  Path(sys.argv[1]).write_bytes(raw)
+                  break
+          if Path(sys.argv[1]).stat().st_size < 500:
+              sys.exit('Keystore secret cannot be decoded.')
+          PY
+          ./build.sh
+      - name: Verify original APK upgrade compatibility
+        run: python3 tools/verify-update.py V60-Toolkit.apk
+      - name: Upload signed candidate only
+        uses: actions/upload-artifact@v4
+        with:
+          name: V60-Toolkit-signed-candidate
+          path: V60-Toolkit.apk
+          if-no-files-found: error

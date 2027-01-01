@@ -31,15 +31,17 @@ const DEFAULTS = {
       en: 'V60 Toolkit is an independent app by Dark. It is not made, checked or supported by LG. LG and V60 ThinQ are names of their owner and are used here only to say which phone the app is for.',
       ur: 'V60 Toolkit Dark ki apni app he. LG ne ise na banaya, na check kiya, na support karta he. LG aur V60 ThinQ apne malik ke naam hain, yahan sirf phone batane ke liye likhe hain.' } }
   ],
+  placeStash: {},
   update: null,
-  look: { design: 'classy', dash: 'duo' },
+  betaUpdate: null,
+  look: { design: 'command', light: 'commandlight', dash: 'commanddeck', mode: 'dark' },
   donate: [],
-  switches: { apps: true, library: true, donate: true, online: true, posts: true, kernel: true, other: true, pc: true, edl: true, rom: true, tools: true, load: true }
+  switches: { apps: true, library: true, donate: true, online: true, posts: true, kernel: true, other: true, pc: true, edl: true, rom: true, tools: true, load: true, deviceLab: true, hardwareLab: true, romLab: true, problemFinder: true, betaChannel: true, smartRom: true, smartDownloads: true, snapshotLab: true, customDashboard: true, setupWizard: true, offlineGuides: true, discoveryMode: true, moduleManager: true, updateCenter: true, backupVault: true, appManager: true, privacyDashboard: true, storageAnalyzer: true, batteryTimeline: true, performanceRecorder: true, audioLab: true, smartAlerts: true, smartProfiles: true, rescueCenter: true, deviceJournal: true, firmwareTracker: true, devicePassport: true, screenshotStudio: true, personalizationStudio: true, communityHub: true }
 };
 /** What is new in this version, ready for the owner to publish or change. */
-const WHATSNEW = { code: 13, text: {
-  en: 'Terminal: join another phone with a USB-C cable and type adb and fastboot commands, without root. adb sideload for ROM and kernel ZIPs, fastboot flash for any image, fastboot boot, getvar and more.\nFlash list: boot, recovery, kernel ZIP, modem, DRM and every other partition by name, for slot A, slot B or both.\nThe app always asks before it flashes.',
-  ur: 'Terminal: dusra phone USB-C cable se lagayein aur adb aur fastboot commands likhein, root ke baghair. ROM aur kernel ZIP ke liye adb sideload, har image ke liye fastboot flash, fastboot boot, getvar aur bohat kuch.\nFlash list: boot, recovery, kernel ZIP, modem, DRM aur har partition apne naam ke sath, slot A, slot B ya dono ke liye.\nFlash se pehle app hamesha poochti he.' } };
+const WHATSNEW = { code: 20, text: {
+  en: 'New Device Lab, Hardware Lab, ROM Lab and Problem Finder; additional themes and two-device dashboard; optional Stable/Beta update channel. New Command Center UI with matching light mode, reliability fixes, improved About and Admin control center, and upgrade-signing checks. Smart ROM Match, Downloads, personal dashboard, setup guides, snapshots and separate Apps/Data backup. Root Module Manager, Backup Vault, Update Center, app/privacy/storage tools, device monitoring, recovery and personalization.',
+  ur: 'Naya Device Lab, Hardware Lab, ROM Lab aur Problem Finder; naye themes aur do-device dashboard; Stable/Beta updates ka option. Naya Command Center UI, matching light mode, reliability fixes, naya About aur Admin control center, aur update signing checks. Smart ROM Match, Downloads, personal dashboard, setup guides, snapshots aur alag Apps/Data backup. Root Module Manager, Backup Vault, Update Center, app/privacy/storage tools, device monitoring, recovery aur personalization.' } };
 const DESIGNS = [['classy', 'Classy Blue'], ['frost', 'Night Frost'], ['liquid', 'Liquid'], ['aurora', 'Aurora'], ['ember', 'Ember'], ['rose', 'Rose'], ['circuit', 'Circuit'], ['carbon', 'Carbon Black'], ['pearl', 'Classy White'], ['prism', 'Prism'], ['mint', 'Mint'], ['sky', 'Sky']];
 const LIGHT = ['pearl', 'prism', 'mint', 'sky'];
 const DASHES = ['duo', 'cockpit', 'vault', 'ring', 'stack', 'map'];

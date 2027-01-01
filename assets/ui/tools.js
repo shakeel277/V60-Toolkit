@@ -7,7 +7,10 @@ const sw3 = { ok: () => good, warn: () => icon('alert').replace('"i"', '"i look"
 
 function toolKit() {
   const s = D().switches, one = (ic, k, arg) => `<button data-do="quick" data-arg="${arg}"><span class="orb">${icon(ic)}</span><b>${t(k)}</b></button>`;
-  return `<div class="gl kit">${s.apps ? one('apps', 'q_apps', 'apps') : ''}${hasLibrary() ? one('library', 'q_library', 'library') : ''}${one('flashcheck', 'q_check', 'check')}${one('network', 'q_net', 'net')}${s.other ? one('rom', 'q_rom2', 'rom') : ''}${s.other && s.tools ? one('command', 'q_term', 'term') : s.pc ? one('pc', 'q_pc2', 'pc') : ''}${s.other && s.edl ? one('edl', 'q_edl', 'edl') : ''}${s.tools ? one('logs', 'q_logs', 'logs') : ''}</div>`;
+  const main = (s.apps ? one('apps','q_apps','apps') : '') + (hasLibrary() ? one('library','q_library','library') : '') + one('flashcheck','q_check','check') + one('network','q_net','net');
+  const advanced = (s.other ? one('rom','q_rom2','rom') : '') + (s.other && s.tools ? one('command','q_term','term') : s.pc ? one('pc','q_pc2','pc') : '') + (s.other && s.edl ? one('edl','q_edl','edl') : '') + (s.tools ? one('logs','q_logs','logs') : '');
+  return `<div class="gl kit">${typeof setupDiscovery === 'function' ? setupDiscovery(main, advanced) : main+advanced}</div>` + newFeatureLabs() + (typeof newSmartTools === 'function' ? newSmartTools() : '');
+
 }
 
 // ---- apps with their data ----
@@ -25,7 +28,7 @@ async function readApps() {
     S.apps = l; const have = new Set(l.map(a => a.pkg)); for (const p of [...S.appSel]) if (!have.has(p) && p[0] !== '@') S.appSel.delete(p);
   } catch (e) { S.appErr = e; }
   S.appsBusy = false; draw();
-  if (S.apps) { S.data = await call('phoneData').catch(() => ({})); for (const k of KINDS) if (S.data[k] === undefined) S.appSel.delete(k); if (S.page === 'backup') draw(); }
+  if (S.apps) { S.data = await call('phoneData').catch(() => ({})); for (const k of KINDS) if (S.data[k] === undefined) S.appSel.delete(k); if (S.page === 'apps') draw(); }
 }
 async function readSaved() { if (S.savedBusy) return; S.savedBusy = true; try { S.appFiles = await call('appFiles'); } catch (e) { S.appFiles = []; oops(e); } S.savedBusy = false; if (['backup', 'home'].includes(S.page) && !W) draw(); }
 const later = f => { setTimeout(f, 0); };
@@ -42,7 +45,7 @@ function appsGo() {
 function appsTab() {
   // Root came later than the list: read it again, now with the logins.
   if (S.appFull === false && S.appWhy === 'shizuku' && canRead()) { S.apps = null; S.appFull = undefined; }
-  const top = `<div class="head" style="margin-top:6px"><h1 style="flex:1">${t('ap_title')}</h1></div>`, l = appsShown(), all = l.length && l.every(a => S.appSel.has(a.pkg));
+  const top = `<div class="head" style="margin-top:6px"><h1 style="flex:1">${t('apps_data_title')}</h1></div>`, l = appsShown(), all = l.length && l.every(a => S.appSel.has(a.pkg));
   let main;
   if (S.env.mode === 'none') main = note('root', '', t('ap_need'), btn(t('ap_show'), 'appsShow', { cls: 'slim main' }));
   else if (S.appErr) main = note('alert', '', errText(S.appErr), btn(t('nt_again'), 'appsAgain', { cls: 'slim' }), true);
@@ -101,6 +104,9 @@ async function toCloud(what, name) {
 async function fromCloud() { need(['files', 'notify'], async () => { try { const u = await ask3('fetch'); if (u) startLocked('cloudGet', { token: u.token, size: u.size, file: u.name }, 'cloudGet'); } catch (e) { oops(e); } }); }
 
 const JOB_END = {
+  vaultSeal:()=>[vaultWord('Encrypted copy saved','Encrypted copy save ho gayi'),[vaultWord('Original backup unchanged.','Original backup nahi badla.')]],
+  vaultVerify:()=>[vaultWord('Integrity verified','Integrity verify ho gayi'),[]],
+  vaultRestore:x=>[vaultWord('Separate backup imported','Alag backup import ho gaya'),[t('d_folder',{f:h(x.folder)})]],
   dataRestore: x => { const l = x.failed || [], sms = x.type === '@sms'; return [x.added ? t('dt_added', { n: many(x.added) }) : x.had && !x.lost ? t('dt_all_there') : t('dt_added', { n: 0 }), [x.had && x.added ? t('dt_had', { n: many(x.had) }) : '', l.length ? t('dt_left', { l: h(l.join(', ')) }) : x.lost ? t('dt_lost', { n: many(x.lost) }) : '', sms && x.added ? t('dt_soon') : ''].filter(Boolean), !x.lost]; },
   apps: (x, a) => { const f = x.failed || []; return [!x.saved && x.same ? t('d_all_same') : t((a.pkgs || []).some(p => p[0] === '@') ? 'd_items' : 'd_apps', { n: x.saved }), [x.same ? t('d_same', { n: x.same }) : '', f.length ? t('d_backup_part_s', { l: h(f.join(', ')) }) : '', t('d_apps_s'), x.light ? t('d_apps_l') : '', x.left ? t('d_apps_left', { n: many(x.left) }) : '', x.locked || x.light && !(a.pkgs || []).some(p => p[0] === '@') ? '' : t('d_apps_open')].filter(Boolean), !f.length]; },
   appRestore: x => [t('d_app', { n: h(x.label) }), x.light ? [t('d_app_l')].concat(x.later ? [t('d_app_later')] : []) : [t('d_app_s')].concat(x.keys ? [t('d_app_keys')] : []), !x.later, btn(t('as_open'), 'appLaunch', { cls: 'main', arg: x.pkg, icon: 'app' })],

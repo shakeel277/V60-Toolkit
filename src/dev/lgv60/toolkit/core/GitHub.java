@@ -22,7 +22,11 @@ public final class GitHub {
     }
 
     private Web call(String method, String path, JSONObject body) throws IOException, JSONException {
-        Web w = Web.send(method, api + "/repos/" + repo + path, token, body == null ? null : body.toString(), MAX);
+        return call(method, path, body, MAX, "application/vnd.github+json");
+    }
+
+    private Web call(String method, String path, JSONObject body, int max, String accept) throws IOException, JSONException {
+        Web w = Web.send(method, api + "/repos/" + repo + path, token, body == null ? null : body.toString(), max, accept);
         if (w.code == 401) throw new Fail("E_TOKEN_BAD");
         if (w.code == 403 || w.code == 429) throw new Fail("E_TOKEN_RIGHTS");
         if (w.code == 409 || w.code == 422 && method.equals("PUT")) throw new Fail("E_CONFLICT");
@@ -74,14 +78,43 @@ public final class GitHub {
         return new JSONObject(w.text());
     }
 
-    /** Creates or replaces a file. mustBe is the text the caller last saw, so nobody else's change is lost; null skips that check. */
+    private static boolean sameBytes(JSONObject old, byte[] data) {
+        // GitHub omits content for some large blobs. Without the exact bytes, fail closed, not by size alone.
+        return old != null && old.opt("content") instanceof String
+                && java.util.Arrays.equals(data, Base64.decode(old.optString("content").replaceAll("\\s", "")));
+    }
+
+    /** Creates a versioned file and never replaces bytes at an existing path. Identical retries are harmless. */
+    public void create(String path, String branch, byte[] data, String message) throws IOException, JSONException {
+        JSONObject old = meta(path, branch);
+        if (old != null) {
+            if (sameBytes(old, data)) return;
+            // Contents metadata may omit base64 above 1 MB. Read exact raw bytes from the same authenticated API;
+            // never trust the size or Git blob id alone, and never follow a token-bearing redirect.
+            if (data.length > 0 && data.length <= UpdateTrack.MAX_APK && old.optLong("size", -1) == data.length
+                    && (!old.has("content") || old.optString("content").isEmpty() || "none".equals(old.optString("encoding")))) {
+                Web raw = call("GET", "/contents/" + path + "?ref=" + branch, null,
+                        Math.max(MAX, data.length), "application/vnd.github.raw+json");
+                if (raw.code == 200 && java.util.Arrays.equals(raw.body, data)) return;
+            }
+            throw new Fail("E_CONFLICT");
+        }
+        // Omitting a blob sha forces the Contents API to reject, rather than replace, a concurrently created file.
+        JSONObject b = new JSONObject().put("message", message).put("content", Base64.encode(data)).put("branch", branch);
+        Web w = call("PUT", "/contents/" + path, b);
+        if (w.code == 404) throw new Fail("E_TOKEN_RIGHTS");
+        if (w.code != 201) throw new Fail("E_GITHUB", Integer.toString(w.code));
+    }
+
+    /** Creates or replaces a file. mustBe is the text the caller last saw; an empty expected value means absent. */
     public void write(String path, String branch, byte[] data, String message, byte[] mustBe) throws IOException, JSONException {
         JSONObject old = meta(path, branch);
-        if (mustBe != null && old != null && !java.util.Arrays.equals(mustBe, Base64.decode(old.optString("content").replaceAll("\\s", "")))) throw new Fail("E_CONFLICT");
+        if (mustBe != null && (mustBe.length == 0 ? old != null : !sameBytes(old, mustBe))) throw new Fail("E_CONFLICT");
         JSONObject b = new JSONObject().put("message", message).put("content", Base64.encode(data)).put("branch", branch);
         if (old != null) b.put("sha", old.getString("sha"));
         Web w = call("PUT", "/contents/" + path, b);
         if (w.code == 404) throw new Fail("E_TOKEN_RIGHTS");
         if (w.code != 200 && w.code != 201) throw new Fail("E_GITHUB", Integer.toString(w.code));
     }
+
 }

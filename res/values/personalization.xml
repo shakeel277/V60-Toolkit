@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_status_tile_name">V60 Device Status</string>
+    <string name="backup_status_tile_name">V60 Backup Status</string>
+    <string name="status_widget_name">V60 Device Status</string>
+</resources>

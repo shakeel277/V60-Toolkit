@@ -40,7 +40,7 @@ final class Compat {
 
     static void tell(Context c, int id, String title, String text, Intent to) {
         channel(c, NEWS, c.getString(R.string.channel_news), 3);
-        Notification n = builder(c, NEWS).setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+        Notification n = builder(c, NEWS).setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setColor(android.graphics.Color.parseColor("#007D91")).setSubText("V60 Toolkit").setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(c, id, to, IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build();
         ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(id, n);
     }

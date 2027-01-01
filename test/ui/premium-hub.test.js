@@ -1,0 +1,24 @@
+const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),assert=require('node:assert/strict');
+const dir=path.resolve(__dirname,'../../assets/ui');
+const c={console,MutationObserver:class{observe(){}},document:{documentElement:{dataset:{}},getElementById(){return null},addEventListener(){}},addEventListener(){},requestAnimationFrame(){},setTimeout(){return 1},clearTimeout(){}};
+c.window=c;vm.createContext(c);
+for(const [,file] of fs.readFileSync(path.join(dir,'index.html'),'utf8').matchAll(/<script src="([^"]+\.js)"/g)) if(file!=='start.js')vm.runInContext(fs.readFileSync(path.join(dir,file),'utf8'),c,{filename:file});
+const run=x=>vm.runInContext(x,c);
+run("S.cloud=merge(null); S.env={previewOnly:true,mode:'none',storage:false,code:20,set:{}}; S.lang='en';");
+const keys=JSON.parse(run('JSON.stringify(PREMIUM_GROUPS.flatMap(g=>g[2]).map(x=>x[0]))'));
+assert.equal(keys.length,18);
+assert.equal(new Set(keys).size,18);
+for(const k of keys){assert.equal(run('DEFAULTS.switches.'+k),true); assert.equal(run('typeof TEXT.en.x_'+k),'string'); assert.equal(run('typeof TEXT.ur.x_'+k),'string');}
+const all=JSON.parse(run('JSON.stringify(premiumRows().map(x=>x[0]))'));
+assert.equal(all.length,18,'all feature actions must resolve');
+const body=run("premiumHubBody({query:'module'})");
+assert.match(body,/Root Module Manager/);assert.doesNotMatch(body,/Battery Timeline/); assert.match(body,/premiumToolGo/);
+assert.equal(run("premiumHubBody({query:'<script>'})").includes('<script>'),false);
+run("S.cloud=merge({switches:{moduleManager:false,batteryTimeline:false}})");
+assert.doesNotMatch(run('premiumHubEntry()'),/Root Module Manager/);
+assert.doesNotMatch(run("premiumHubBody({query:''})"),/Battery Timeline/);
+assert.equal(run('dashboardAllowed("moduleManager")'),false);
+assert.equal(run('premiumEntryRows(["moduleManager"])'),'');
+run("S.lang='ur'; S.cloud=merge(null)");
+assert.match(run("premiumHubBody({query:''})"),/Aap ka poora toolkit/);
+console.log('Premium workspace: all 18 owner switches, discoverable actions, category search, safe escaping, dashboard pins and Urdu — PASS');

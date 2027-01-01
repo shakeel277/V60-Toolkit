@@ -4,46 +4,195 @@
 const Admin = (() => {
   const PARTS = [['owner', 'owner', 'ad_owner'], ['links', 'link', 'ad_links'], ['places', 'website', 'ad_places'], ['posts', 'posts', 'ad_posts'], ['notice', 'notice', 'ad_notice'], ['policies', 'policy', 'ad_policies'], ['donate', 'donate', 'ad_donate'], ['update', 'app', 'ad_update'], ['look', 'look', 'ad_look'], ['switches', 'switches', 'ad_switches']];
   const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=V60-Toolkit&description=Publishes+V60+Toolkit+data&expires_in=366&contents=write';
-  let A = null, saveTimer, crop = null;
+  const aw = (en, ur) => S.lang === 'ur' ? ur : en;
+  const demo = () => !!(S.env && S.env.previewOnly);
+  const saveLabel = () => demo() ? aw('Save on this phone', 'Is phone par save karein') : t('ad_publish');
+  const GROUPS = [
+    [['owner', 'links', 'places'], ['Profile & links', 'Profile aur links'], ['Edit the identity and destinations users see', 'Users ko nazar aane wali profile aur links badlein']],
+    [['posts', 'notice', 'policies', 'donate'], ['Community & content', 'Community aur content'], ['Manage information, announcements and donations', 'Maloomat, notices aur donations manage karein']],
+    [['look', 'switches'], ['Appearance & features', 'Design aur features'], ['Choose new-user defaults and turn features on or off', 'Naye users ke defaults aur features on/off karein']],
+    [['update'], ['App releases', 'App releases'], ['Manage Stable and Beta updates', 'Stable aur Beta updates manage karein']]
+  ];
+  let A = null, saveTimer, pendingDraft, saveChain = Promise.resolve(), crop = null;
   const el = () => $('admin'), copy = x => JSON.parse(JSON.stringify(x));
-  const only = d => { const o = {}; for (const p of PARTS) o[p[0]] = d[p[0]]; return copy(o); };
-  const changed = () => PARTS.filter(p => JSON.stringify(A.draft[p[0]]) !== JSON.stringify(A.base[p[0]])).map(p => p[0]);
-  const keep = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => { if (A && A.draft) call('draft', { text: changed().length ? JSON.stringify({ rev: A.rev, data: { ...A.draft, update: A.apk ? A.base.update : A.draft.update } }) : null }).catch(oops); }, 400); };
+  const only = d => { const o = {}; for (const p of PARTS) o[p[0]] = d[p[0]]; o.betaUpdate = d.betaUpdate || null; o.placeStash = d.placeStash || {}; return copy(o); };
+  const differs = k => JSON.stringify(A.draft[k]) !== JSON.stringify(A.base[k]);
+  const changed = () => PARTS.filter(p => differs(p[0]) || p[0] === 'update' && differs('betaUpdate') || p[0] === 'places' && differs('placeStash')).map(p => p[0]);
+  const queueDraft = text => { saveChain = saveChain.then(() => call('draft', { text })).catch(oops); return saveChain; };
+  function flushDraft() {
+    clearTimeout(saveTimer);
+    if (pendingDraft !== undefined) { const snapshot = pendingDraft; pendingDraft = undefined; return queueDraft(snapshot); }
+    return saveChain;
+  }
+  function keep() {
+    if (!A || !A.draft) return;
+    const data = { ...A.draft };
+    // A picked APK token is only valid in this session; keep the other edits, not an unpublishable upload.
+    if (A.apk) data[A.apkKey] = A.base[A.apkKey];
+    pendingDraft = Object.keys(data).some(k => JSON.stringify(data[k]) !== JSON.stringify(A.base[k])) ? JSON.stringify({ rev: A.rev, data }) : null;
+    clearTimeout(saveTimer); saveTimer = setTimeout(flushDraft, 400);
+  }
+  const publishing = () => !!(A && A.pub && !A.pub.end);
+  function updatePublishButton() {
+    if (!A || !A.draft) return;
+    const b = el().querySelector('[data-do=adPublish]');
+    if (!b) return;
+    const n = changed().length; b.disabled = !n || A.busy || publishing();
+    const span = b.querySelector('span');
+    if (span) span.textContent = saveLabel() + (n ? ' (' + n + ')' : '');
+  }
 
   async function open() {
+    if (A && S.preview) { DO.leavePreview(); return; }
+    if (A && !el().hidden) return;
     try {
+      await flushDraft();
       const st = await call('adminState');
-      A = { view: st.exists ? 'lock' : 'steps', step: 1, st, form: { token: '', repo: st.home, pass: '', pass2: '', old: '' }, busy: false };
-      if (st.open) return load();
+      A = { view: demo() ? 'board' : st.exists ? 'lock' : 'steps', step: 1, st, form: demo() ? {} : { token: '', repo: st.home, pass: '', pass2: '', old: '' }, busy: false };
+      if (demo() || st.open) return load();
       show(1); if (st.exists && st.finger) DO.adFinger();
     } catch (e) { A = null; oops(e); }
   }
   /** This phone runs a newer app than the one the users get. */
-  const mine = () => !!A.base && !A.apk && S.env.code > (A.base.update ? A.base.update.code : 0);
-  const news = r => ({ version: r.version, code: r.code, size: r.size, file: '', sha256: '', must: !!(A.draft.update && A.draft.update.must), text: r.code === WHATSNEW.code && !(A.draft.update && A.draft.update.code === r.code) ? copy(WHATSNEW.text) : (A.draft.update && A.draft.update.text) || { en: '', ur: '' } });
+  const minimum = k => Math.max(A.base.update ? A.base.update.code : 0, k === 'betaUpdate' && A.base.betaUpdate ? A.base.betaUpdate.code : 0);
+  const mine = (k = 'update') => !demo() && !!A.base && !A.apk && S.env.code > minimum(k);
+  const news = (r, k) => ({ version: r.version, code: r.code, size: r.size, file: '', sha256: '', must: k === 'update' && !!(A.draft[k] && A.draft[k].must), text: r.code === WHATSNEW.code && !(A.draft[k] && A.draft[k].code === r.code) ? copy(WHATSNEW.text) : (A.draft[k] && A.draft[k].text) || { en: '', ur: '' } });
+  const staged = k => A.apk && A.apkKey === k;
+  function stage(r, token, k) {
+    if (r.code <= minimum(k)) { toast(t('ap_old', { v: h(String(minimum(k))) })); return false; }
+    if (A.apk && A.apkKey !== k) A.draft[A.apkKey] = copy(A.base[A.apkKey]);
+    A.apk = token; A.apkKey = k; A.release = null; A.draft[k] = news(r, k); keep(); draw(); return true;
+  }
+
+  const releaseTrack = k => k === 'betaUpdate' ? 'beta' : 'stable';
+  const digest = s => typeof s === 'string' && /^[0-9a-fA-F]{64}$/.test(s) && s.length === 64;
+  function releaseReady() {
+    const x = A && A.release, u = A && A.apk && A.draft[A.apkKey], r = x && x.report;
+    return !!(u && r && x.token === A.apk && x.key === A.apkKey && r.ready === true
+      && r.revision === A.rev && r.track === releaseTrack(A.apkKey) && r.code === u.code && r.version === u.version && r.size === u.size
+      && typeof r.packageName === 'string' && r.packageName.length > 0 && digest(r.sha256)
+      && Array.isArray(r.signerSha256) && r.signerSha256.length > 0 && r.signerSha256.every(digest)
+      && (r.originalSignerVerified === true && digest(r.baselineSha256) || r.originalSignerVerified === null && r.baseline === 'none'));
+  }
+  const releaseVersion = u => u ? `${h(u.version || aw('Unknown','Maloom nahi'))} (#${h(u.code || '?')})` : aw('None', 'Koi nahi');
+  const releaseRow = (label, body, state) => `<div class="row" style="padding:10px 0"><span class="orb">${icon(state === 'ok' ? 'verify' : state === 'bad' ? 'alert' : 'app')}</span><span class="grow"><b>${label}</b><span style="overflow-wrap:anywhere;word-break:break-word">${body}</span></span></div>`;
+  function releaseChecklist() {
+    if (!A || !A.base) return '';
+    const local = demo(), candidate = A.apk && A.draft[A.apkKey], x = A.release, r = x && x.report, ready = !local && releaseReady();
+    const unknown = aw('Not verified', 'Verify nahi hua'), title = aw('Release Manager', 'Release Manager');
+    const rows = [
+      releaseRow(aw('Current Stable', 'Maujooda Stable'), r ? releaseVersion(r.stableCode ? {version:r.stableVersion,code:r.stableCode} : null) : releaseVersion(A.base.update), r ? 'ok' : ''),
+      releaseRow(aw('Current Beta', 'Maujooda Beta'), r ? releaseVersion(r.betaCode ? {version:r.betaVersion,code:r.betaCode} : null) : releaseVersion(A.base.betaUpdate), r ? 'ok' : '')
+    ];
+    if (local) {
+      rows.push(releaseRow(aw('Candidate on this phone','Is phone ka candidate'), releaseVersion({version:S.env.version,code:S.env.code}), ''),
+        releaseRow(aw('Original public signing key','Asli public signing key'), aw('Unknown — preview package is not proof of release signing.', 'Maloom nahi — preview APK asli release signing ka saboot nahi.'), ''),
+        releaseRow(aw('APK hash and published baseline','APK hash aur published baseline'), aw('Unavailable in local demo. No APK will be uploaded.', 'Local demo mein available nahi. APK upload nahi hogi.'), ''));
+    } else {
+      rows.push(releaseRow(aw('Candidate and channel', 'Candidate aur channel'), candidate ? releaseVersion(candidate) + ' · ' + (A.apkKey === 'betaUpdate' ? 'Beta' : 'Stable') : aw('Choose a signed APK first','Pehle signed APK chunein'), ready ? 'ok' : ''),
+        releaseRow(aw('Package identity', 'Package identity'), ready ? h(r.packageName) : unknown, ready ? 'ok' : ''),
+        releaseRow(aw('APK size & SHA-256', 'APK size aur SHA-256'), ready ? `${bytes(r.size)}<br><code style="overflow-wrap:anywhere;word-break:break-all">${h(r.sha256)}</code>` : unknown, ready ? 'ok' : ''),
+        releaseRow(aw('Signing certificate SHA-256','Signing certificate SHA-256'), ready ? r.signerSha256.map(s=>`<code style="overflow-wrap:anywhere;word-break:break-all">${h(s)}</code>`).join('<br>') : unknown, ready ? 'ok' : ''),
+        releaseRow(aw('Published signing baseline', 'Published signing baseline'), ready ? r.originalSignerVerified === true ? aw('Exact match to current public APK', 'Maujooda public APK se exact match') + ' · ' + h(r.baseline) + `<br><code style="overflow-wrap:anywhere;word-break:break-all">${h(r.baselineSha256)}</code>` : aw('No previously published APK to compare. Candidate matches installed app key only.', 'Compare ke liye pehli public APK nahi. Candidate sirf installed app key se match hai.') : unknown, ready && r.originalSignerVerified === true ? 'ok' : ''),
+        releaseRow(aw('Release code / promotion rule','Release code / promotion rule'), ready ? r.promotion === 'same-beta' ? aw('Exact existing Beta APK; eligible for Stable promotion.', 'Existing Beta APK exact match; Stable promote kar sakte hain.') : r.promotion === 'beta-ahead' ? aw('Stable can update; Beta users with a higher code stay on Beta.', 'Stable update ho sakta hai; zyada code wale Beta users Beta par rahenge.') : aw('Version code is eligible for the selected channel.', 'Version code selected channel ke liye sahi hai.') : unknown, ready ? 'ok' : ''));
+    }
+    const status = local ? note('alert','',aw('Local demonstration only. Original public signing cannot be verified here.','Sirf local demo. Asli public signing yahan verify nahi ho sakti.'))
+      : x && x.busy ? note('update','',aw('Verifying the APK and public baseline — no upload.','APK aur public baseline verify ho rahe hain — upload nahi.'))
+      : x && x.error ? note('alert','',h(x.error), '', true)
+      : ready ? note(r.originalSignerVerified === true ? 'verify' : 'alert','',r.originalSignerVerified === true ? aw('Ready for manual review. The candidate is checked again when publishing.', 'Manual review ke liye ready. Publish par candidate dobara check ho ga.') : aw('First release: no public signer baseline. Review the certificate before publishing.', 'Pehli release: public signer baseline nahi. Publish se pehle certificate check karein.'))
+      : note('app','',aw('Verification is read-only and does not publish anything.','Verification read-only hai; kuch publish nahi hota.'));
+    return `<section class="gl pad" style="margin:12px 0"><h3>${title}</h3>${rows.join('')}${status}${!local && candidate ? `<div class="btns">${btn(aw('Verify release', 'Release verify karein'),'adReleaseCheck',{icon:'verify',off:!!(x && x.busy)})}</div>` : ''}</section>`;
+  }
+  async function checkRelease() {
+    if (demo() || !A || !A.apk || publishing() || A.release && A.release.busy) return;
+    const owner=A, token=A.apk, key=A.apkKey, u=A.draft[key];
+    const state={ token, key, busy:true }; A.release=state; draw(); drawSheet();
+    try {
+      const r=await call('adminReleaseCheck',{ apk:token, apkTrack:releaseTrack(key), code:u.code, version:u.version, size:u.size });
+      if (A!==owner || A.apk!==token || A.apkKey!==key || A.release!==state) return;
+      state.report=r;
+      if (!releaseReady()) throw new Error(aw('Release verification response did not match the selected APK.','Verification selected APK se match nahi hui.'));
+    } catch(e) {
+      if (A!==owner || A.release!==state) return;
+      state.report=null;
+      state.error=(e && e.detail) || (e && e.code && typeof errText==='function' ? errText(e) : e && e.message) || aw('Release verification failed.','Release verify nahi hui.');
+    } finally {
+      if (A===owner && A.release===state) { state.busy=false; draw(); drawSheet(); }
+    }
+  }
+  function updatePart(k) {
+    const beta = k === 'betaUpdate', u = A.draft[k], was = A.base[k];
+    if (demo()) return `<section class="gl pad"><p style="font-weight:650">${was ? t('ap_now', { v: h(was.version) }) : t('ap_none')}</p><p class="soft small" style="margin-top:8px">${aw('Release signing, APK selection and publishing are disabled in this local demo.', 'Local demo mein APK chunna, signing aur publish band hain.')}</p></section>`;
+    const intro = beta ? updateWords('Only users who explicitly choose Beta receive this update. A beta must have a higher version code than Stable and the previous beta. For the next changed stable release, increase its code again.', 'Sirf Beta choose karne wale users ko yeh update milega. Beta ka version code Stable aur pichle beta se bara ho. Agli changed stable release ka code phir barhayein.') : t('ap_s');
+    return `<p class="soft" style="margin:4px 4px 12px">${intro}</p>${beta && A.draft.switches.betaChannel === false ? note('alert','',aw('Beta channel is off. Users will get Stable until it is turned back on.','Beta channel off hai. On hone tak users ko Stable milega.')) : ''}<section class="gl pad"><p style="font-weight:650">${was ? t('ap_now', { v: h(was.version) }) : t('ap_none')}</p><div class="btns">${mine(k) ? btn(t('ap_mine', { v: h(S.env.version) }), 'adMine', { cls: 'main', icon: 'publish', arg: k }) : ''}${btn(t('ap_pick'), 'adApk', { icon: 'app', arg: k })}</div>${staged(k) ? note('ok', '', t('ap_ready', { v: h(u.version), s: bytes(u.size) })) : ''}${u ? (beta ? '' : toggle(u.must === true, 'alert', t('ap_must'), t('ap_must_s'), 'adMust')) + both(k + '.text', t('ap_notes'), { long: true, max: 1500 }) + `<div class="btns">${btn(t('ap_clear'), 'adNoUpdate', { cls: 'red', arg: k })}</div>` : ''}</section>`;
+  }
   async function load() {
     A.busy = true; draw();
     try {
-      const r = await call('adminLoad'), m = merge(r.data); A.rev = m.rev; A.time = m.time; A.base = only(m); A.draft = copy(A.base); A.apk = null;
+      const r = await call('adminLoad'), m = merge(r.data); A.rev = m.rev; A.time = m.time; A.base = only(m); A.draft = copy(A.base); A.apk = null; A.release = null;
       const kept = await call('draft', {}); if (kept) { const k = JSON.parse(kept); if (k.rev === A.rev) { A.draft = { ...A.draft, ...k.data }; toast(t('ad_restored')); } else call('draft', { text: null }).catch(oops); }
-      A.view = 'board'; readOnline();
-    } catch (e) { if (e.code === 'E_LOCKED') A.view = 'lock'; oops(e); }
+      if (demo()) { A.draft.update = copy(A.base.update); A.draft.betaUpdate = copy(A.base.betaUpdate); S.cloud = merge(r.data); }
+      A.view = 'board'; if (!demo()) readOnline();
+    } catch (e) {
+      if (demo()) { A.busy = false; close(); oops(e); return; }
+      if (e && e.code === 'E_LOCKED') A.view = 'lock'; oops(e);
+    }
     A.busy = false; show(1);
   }
   function show(dir) { draw(); const x = el().firstChild; el().scrollTop = 0; if (x && S.look.motion) { x.style.setProperty('--dir', dir); x.classList.add('enter'); setTimeout(() => x.classList.remove('enter'), 900); } }
-  function close() { A = null; el().hidden = true; el().innerHTML = ''; draw2(); }
+  function close() { flushDraft(); restorePreviewLook(); A = null; el().hidden = true; el().innerHTML = ''; draw2(); }
   const draw2 = () => window.draw();
-  function back() { if (!A) return false; if (el().hidden) { DO.leavePreview(); return true; } if (['board', 'lock', 'steps'].includes(A.view)) { if (A.view === 'steps' && A.step > 1) { A.step--; show(-1); } else close(); } else { A.view = 'board'; show(-1); } return true; }
+  function back() { if (!A) return false; if (publishing() || A.busy) return true; if (el().hidden) { DO.leavePreview(); return true; } if (['board', 'lock', 'steps'].includes(A.view)) { if (A.view === 'steps' && A.step > 1) { A.step--; show(-1); } else close(); } else { A.view = 'board'; show(-1); } return true; }
 
   // ---- form pieces ----
   const at = path => path.split('.').reduce((o, k) => (o == null ? o : o[k]), path.startsWith('form.') ? A : A.draft);
-  function put(path, v) { const k = path.split('.'), last = k.pop(); let o = path.startsWith('form.') ? A : A.draft; for (const x of k) o = o[x] === undefined || o[x] === null ? (o[x] = {}) : o[x]; o[last] = v; }
+  function put(path, v) {
+    if (typeof path !== 'string') return;
+    const k=path.split('.'); if (k.some(x => !x || ['__proto__','prototype','constructor'].includes(x))) return;
+    if (demo() && (k[0] === 'form' || k[0] === 'update' || k[0] === 'betaUpdate')) return;
+    const last=k.pop(); let o=path.startsWith('form.') ? A : A.draft;
+    for(const x of k) { if(Array.isArray(o) && (!/^\d+$/.test(x) || Number(x)>=o.length)) return; if(!o || typeof o!=='object') return; o=o[x] === undefined || o[x] === null ? (o[x]={}) : o[x]; }
+    if (o && typeof o==='object') o[last]=v;
+  }
   const field = (path, label, o = {}) => `<label class="field"><span>${label}</span>${o.long ? `<textarea data-b="${path}" maxlength="${o.max || 6000}" rows="${o.rows || 4}">${h(at(path) || '')}</textarea>` : `<input type="${o.type || 'text'}" data-b="${path}" id="${o.id || ''}" value="${h(at(path) || '')}" maxlength="${o.max || 200}" placeholder="${h(o.ph || '')}" autocomplete="off" autocapitalize="${o.type || o.raw ? 'off' : 'sentences'}" spellcheck="false">`}${o.hint ? `<small>${o.hint}</small>` : ''}</label>`;
   const both = (path, label, o = {}) => field(path + '.en', `${label}, ${t('fd_en')}`, o) + field(path + '.ur', `${label}, ${t('fd_ur')}`, { ...o, hint: o.hint === undefined ? t('ur_hint') : o.hint });
   const chips = (path, list, name) => `<div class="chips">${list.map(x => `<button class="chip" data-do="adSet" data-arg="${path}=${x}" aria-pressed="${at(path) === x}" aria-label="${x}">${name ? name(x) : icon(x)}</button>`).join('')}</div>`;
-  const list = (key, inner, name) => (A.draft[key].length ? A.draft[key].map((x, i) => { const openIt = A.item === i; return `<section class="gl item"><div class="top3"><button class="grow name" data-do="adItem" data-arg="${i}"><b>${h(name(x)) || t('add')}</b>${x.url || x.value ? `<span>${h(x.url || x.value)}</span>` : ''}</button>
-      <button class="tool" data-do="adItem" data-arg="${i}" aria-label="${t('edit')}">${icon('edit')}</button><button class="tool red" data-do="adAsk" data-arg="${key}:${i}" aria-label="${t('item_delete')}">${icon('trash')}</button></div>
-      ${openIt ? `${toggle(x.on !== false, 'show', t('fd_show'), '', 'adFlip', `${key}.${i}.on`)}${inner(`${key}.${i}`, x)}<div class="btns two">${btn(t('move_up'), 'adMove', { icon: 'up', arg: `${key}:${i}:-1`, off: !i, cls: 'slim' })}${btn(t('move_down'), 'adMove', { icon: 'down', arg: `${key}:${i}:1`, off: i === A.draft[key].length - 1, cls: 'slim' })}</div><div class="btns" style="margin-top:10px">${btn(t('item_delete'), 'adAsk', { cls: 'red', icon: 'trash', arg: `${key}:${i}` })}</div>` : ''}</section>`; }).join('') : `<p class="soft" style="margin:16px 4px">${t('empty_list')}</p>`) + `<div class="btns">${btn(t('add'), 'adAdd', { icon: 'add', arg: key })}</div>`;
+  const list = (key, inner, name) => {
+    const entries = A.draft[key], count = entries.filter(x => x.on !== false).length;
+    const tools = (key, i) => `<div class="ad-list-actions">${btn(t('move_up'), 'adMove', { icon: 'up', arg: `${key}:${i}:-1`, off: i === 0, cls: 'slim' })}${btn(t('move_down'), 'adMove', { icon: 'down', arg: `${key}:${i}:1`, off: i === entries.length - 1, cls: 'slim' })}<button class="tool red" data-do="adAsk" data-arg="${key}:${i}" aria-label="${t('item_delete')}">${icon('trash')}<span>${t('item_delete')}</span></button></div>`;
+    return `<div class="ad-list-head"><div><h3>${entries.length} ${aw('items', 'items')}</h3><p class="soft small">${count} ${t('on')} • ${entries.length - count} ${t('off')}</p></div>${btn(t('add'), 'adAdd', { icon: 'add', arg: key, cls: 'main' })}</div>`
+      + (entries.length ? entries.map((x, i) => {
+        const openIt = A.item === i, on = x.on !== false, title = h(name(x)) || aw('Untitled item', 'Bina naam item');
+        return `<section class="gl item ad-list-card" data-item-index="${i}"><div class="ad-list-top"><button class="grow name" data-do="adItem" data-arg="${i}" aria-expanded="${openIt}"><b>${title}</b>${x.url || x.value ? `<span>${h(x.url || x.value)}</span>` : ''}</button><span class="ad-item-status" data-on="${on}">${t(on ? 'on' : 'off')}</span><button class="tool" data-do="adItem" data-arg="${i}" aria-label="${openIt ? t('close') : t('edit')}">${icon(openIt ? 'up' : 'edit')}<span>${openIt ? t('close') : t('edit')}</span></button></div>
+          ${toggle(on, 'show', t('fd_show'), '', 'adFlip', `${key}.${i}.on`)}
+          ${tools(key, i)}
+          ${openIt ? `<div class="ad-list-editor">${inner(`${key}.${i}`, x)}<div class="btns">${btn(t('done'), 'adItem', { arg: i, icon: 'ok', cls: 'main' })}</div></div>` : ''}</section>`;
+      }).join('') : `<p class="ad-empty soft">${t('empty_list')}</p>`);
+  };
+  const placeKeys = ['library', 'guide', 'tools'];
+  function placeCard(k, ic) {
+    const v = A.draft.places[k] || '', saved = A.draft.placeStash[k] || '', enabled = !!v;
+    return `<section class="gl item ad-place-card"><div class="top3">${icon(ic)}<b class="grow">${t('pl_' + k)}</b><span class="ad-item-status" data-on="${enabled}">${t(enabled ? 'on' : 'off')}</span></div>`
+      + toggle(enabled, 'show', t('fd_show'), '', 'adPlaceToggle', k)
+      + field(enabled ? 'places.' + k : 'placeStash.' + k, t('fd_url'), { type: 'url', ph: 'https://', hint: !enabled && saved ? aw('Stored while off; not shown to users.', 'Off hone par save hai; users ko nahi dikhaya jata.') : '' })
+      + `<div class="btns two">${btn(t('pl_back'), 'adSet', { cls: 'slim', icon: 'undo', arg: `places.${k}=${DEFAULTS.places[k]}` })}${btn(t('item_delete'), 'adPlaceAsk', { cls: 'slim red', icon: 'trash', arg: k, off: !v && !saved })}</div></section>`;
+  }
+  const titleOf = p => aw(...p);
+  function overviewCard(k) { const p = PARTS.find(x => x[0] === k); return act(p[1], k === 'update' ? aw('Release Manager', 'Release Manager') : t(p[2]), info(k), 'adView', { arg: k, dot: changed().includes(k) }); }
+  function applyOwnerLook(l) {
+    if (!l || !S.look) return;
+    const isDesign = k => DESIGNS.some(x => x[0] === k);
+    S.look.design = isDesign(l.design) && !LIGHT.includes(l.design) ? l.design : S.look.design;
+    S.look.light = LIGHT.includes(l.light) ? l.light : LIGHT.includes(l.design) ? l.design : S.look.light;
+    S.look.mode = ['dark','light','auto'].includes(l.mode) ? l.mode : LIGHT.includes(l.design) ? 'light' : S.look.mode;
+    if (DASHES.includes(l.dash)) S.look.dash = l.dash;
+    if (typeof mood === 'function') mood();
+  }
+  function restorePreviewLook() {
+    if (!A || !A.lookBeforePreview) return;
+    Object.assign(S.look, A.lookBeforePreview); A.lookBeforePreview = null;
+    if (typeof mood === 'function') mood();
+  }
 
   // ---- views ----
   const VIEW = {
@@ -55,30 +204,44 @@ const Admin = (() => {
     },
     lock() { return `<div style="text-align:center;padding:34px 0 18px"><span class="orb huge">${icon('password')}</span><h1>${t('ad_locked')}</h1><p class="soft" style="margin:6px auto 0">${t(A.st.finger ? 'ad_locked_f' : 'ad_locked_s')}</p>${A.st.finger ? `<div class="btns">${btn(t('ad_finger'), 'adFinger', { cls: 'main', icon: 'finger', off: A.busy })}</div>` : ''}</div><section class="gl pad">${field('form.pass', t('ad_password'), { type: 'password', max: 100, id: 'adpass' })}<div class="btns">${btn(A.busy ? t('ad_checking') : t('ad_unlock'), 'adUnlock', { cls: A.st.finger ? '' : 'main', off: A.busy })}${btn(t('ad_forgot'), 'adForgot')}</div></section>`; },
     board() {
-      const c = changed(), o = S.online;
-      return (mine() ? `<div class="gl strip" style="margin-bottom:12px">${icon('app')}<div class="grow"><h3>${t('ap_wait_t', { v: h(S.env.version) })}</h3><p class="soft">${t(A.base.update ? 'ap_wait_s' : 'ap_wait_first', { v: A.base.update ? h(A.base.update.version) : '' })}</p>${btn(t('ap_all'), 'adMine', { cls: 'slim main', arg: 'now' })}</div></div>` : '') + `<section class="gl pad"><div style="display:flex;gap:14px;align-items:center"><span class="orb">${icon(A.rev ? 'ok' : 'publish')}</span><div class="grow"><h3 style="font-size:19px">${A.rev ? t('ad_live') : t('ad_never')}</h3><p class="soft small">${A.rev ? t('ad_ver', { n: A.rev, d: when(A.time) }) : h(A.st.repo)}</p></div></div><hr style="margin:14px 0"><p style="font-weight:650">${c.length ? t('ad_changes', { n: c.length }) : t('ad_same')}</p></section>
-        ${o ? `<div class="gl three num" style="margin-top:12px">${[['on_now', o.now], ['on_today', o.today], ['on_all', o.all]].map(x => `<div><b>${Number(x[1]).toLocaleString('en')}</b><span>${t(x[0])}</span></div>`).join('')}</div>` : ''}
-        <div class="parts">${PARTS.map(p => act(p[1], t(p[2]), info(p[0]), 'adView', { arg: p[0], dot: c.includes(p[0]) })).join('')}</div>
-        <div style="height:12px"></div>${rows(row('token', t('ad_security'), h(A.st.repo), 'adView', { arg: 'security' }) + (c.length ? row('undo', t('ad_discard'), '', 'adDiscard') : ''))}`;
+      const c = changed(), o = S.online, count = Object.keys(DEFAULTS.switches).filter(k => A.draft.switches[k] !== false).length;
+      const local = demo(), status = local ? aw('Local demo', 'Local demo') : A.rev ? t('ad_live') : t('ad_never');
+      const intro = local ? aw('Try all controls. Your demo changes stay on this phone; no users receive them.', 'Sab controls azmayein. Demo changes isi phone tak hain; users ko nahi milte.') : aw('Edit content and defaults, preview your changes, then review and publish.', 'Content aur defaults badlein, preview karein, phir check karke publish karein.');
+      const hero = `<section class="gl ad-hero"><div class="ad-hero-tag">${icon(local ? 'phone' : 'verify')}<span>${status}</span></div><h1 class="ad-hero-title">${aw('Owner control center', 'Owner control center')}</h1><p class="soft">${intro}</p><p class="soft small">${A.rev ? t('ad_ver', { n: A.rev, d: when(A.time) }) : local ? '' : h(A.st.repo)}</p><div class="ad-stats"><div class="ad-stat"><b class="num">${c.length}</b><span>${aw('Edited sections', 'Badle sections')}</span></div><div class="ad-stat"><b class="num">${count}/${Object.keys(DEFAULTS.switches).length}</b><span>${aw('Features on', 'Features on')}</span></div><div class="ad-stat"><b class="num">${A.draft.links.filter(x => x.on !== false).length}</b><span>${aw('Active links', 'Active links')}</span></div></div></section>`;
+      return `<div class="ad-dashboard">${hero}`
+        + (mine() ? `<div class="gl strip" style="margin-bottom:12px">${icon('app')}<div class="grow"><h3>${t('ap_wait_t', { v: h(S.env.version) })}</h3><p class="soft">${t(A.base.update ? 'ap_wait_s' : 'ap_wait_first', { v: A.base.update ? h(A.base.update.version) : '' })}</p>${btn(t('ap_all'), 'adMine', { cls: 'slim main', arg: 'now' })}</div></div>` : '')
+        + (!local && o ? `<div class="gl three num" style="margin-top:12px">${[['on_now', o.now], ['on_today', o.today], ['on_all', o.all]].map(x => `<div><b>${Number(x[1]).toLocaleString('en')}</b><span>${t(x[0])}</span></div>`).join('')}</div>` : '')
+        + GROUPS.map(([keys, title, caption]) => `<section class="ad-group"><div class="ad-group-head"><h3>${titleOf(title)}</h3><p class="soft small">${titleOf(caption)}</p></div><div class="parts ad-card-grid">${keys.map(overviewCard).join('')}</div></section>`).join('')
+        + `<section class="ad-group">${local ? '' : `<div class="ad-group-head"><h3>${aw('Account & security', 'Account aur security')}</h3></div>`}${rows((local ? row('undo', aw('Reset local demo', 'Local demo reset karein'), aw('Restore the sample settings on this phone only', 'Sirf is phone par sample settings wapas karein'), 'adDemoResetAsk') : row('token', t('ad_security'), h(A.st.repo), 'adView', { arg: 'security' })) + (c.length ? row('undo', t('ad_discard'), aw('Discard only unpublished edits', 'Sirf draft changes discard karein'), 'adDiscard') : ''))}</section></div>`;
     },
     owner() { const o = A.draft.owner; return `<section class="gl pad" style="text-align:center"><div class="dp">${o.dp ? `<img src="${h(o.dp)}" alt="">` : `<span>${LOGO_MARK}</span>`}</div><div class="btns${o.dp ? ' two' : ''}" style="margin-top:0">${btn(t('dp_change'), 'adPicture', { icon: 'picture', cls: 'slim', off: false })}${o.dp ? btn(t('dp_remove'), 'adSet', { arg: 'owner.dp=', cls: 'slim' }) : ''}</div></section><section class="gl pad" style="margin-top:12px;padding-top:4px">${field('owner.name', t('fd_name'), { max: 40 })}${both('owner.tagline', t('fd_tagline'), { max: 80 })}${both('owner.bio', t('fd_bio'), { long: true, max: 600 })}</section>`; },
     links() { return list('links', p => `<p class="sub">${t('fd_icon')}</p>${chips(p + '.icon', LINK_ICONS)}${both(p + '.title', t('fd_title'), { max: 40 })}${field(p + '.url', t('fd_url'), { type: 'url', ph: 'https://' })}`, x => two(x.title)); },
-    places() { return `<p class="soft" style="margin:4px 4px 12px">${t('ad_places_s')}</p>` + [['library', 'library'], ['guide', 'network'], ['tools', 'pc']].map(([k, ic]) => { const v = A.draft.places[k]; return `<section class="gl item" style="padding-bottom:14px"><div class="top3">${icon(ic)}<b class="grow">${t('pl_' + k)}</b>${v ? `<button class="tool red" data-do="adSet" data-arg="places.${k}=" aria-label="${t('item_delete')}: ${t('pl_' + k)}">${icon('trash')}</button>` : ''}</div>${field('places.' + k, t('fd_url'), { type: 'url', ph: 'https://' })}${v ? '' : `<p class="soft small" style="margin-top:8px">${t('pl_gone')}</p><div class="btns">${btn(t('pl_back'), 'adSet', { cls: 'slim', icon: 'undo', arg: `places.${k}=${DEFAULTS.places[k]}` })}</div>`}</section>`; }).join(''); },
+    places() { return `<p class="ad-section-intro soft">${t('ad_places_s')} ${aw('Switch off a destination to keep its link saved for later, or delete it to remove the address.', 'Destination off karein to link save rahega, ya address hatane ke liye delete karein.')}</p>` + [['library','library'], ['guide','network'], ['tools','pc']].map(([k,ic]) => placeCard(k,ic)).join(''); },
     posts() { return list('posts', p => `<p class="sub">${t('fd_icon')}</p>${chips(p + '.icon', POST_ICONS)}${both(p + '.title', t('fd_title'), { max: 80 })}${both(p + '.text', t('fd_text'), { long: true })}${field(p + '.url', t('fd_url_o'), { type: 'url', ph: 'https://' })}`, x => two(x.title)); },
     policies() { return list('policies', p => `${both(p + '.title', t('fd_title'), { max: 80 })}${both(p + '.text', t('fd_text'), { long: true, rows: 9, max: 12000 })}`, x => two(x.title)); },
     donate() { return list('donate', p => `<p class="sub">${t('fd_icon')}</p>${chips(p + '.icon', DONATE_ICONS)}${both(p + '.title', t('fd_title'), { max: 40 })}${field(p + '.value', t('fd_value'), { max: 200, raw: true })}${field(p + '.name', t('fd_holder'), { max: 60 })}`, x => two(x.title)); },
     notice() { const n = A.draft.notice; return `<section class="gl pad" style="padding-top:8px">${toggle(n.on, 'notice', t('fd_show'), '', 'adFlip', 'notice.on')}<p class="sub">${t('fd_kind')}</p>${chips('notice.kind', ['info', 'warn'], x => icon(x === 'warn' ? 'alert' : 'notice') + t('k_' + x))}${both('notice.text', t('fd_text'), { long: true, max: 400 })}${field('notice.url', t('fd_url_o'), { type: 'url', ph: 'https://' })}</section>`; },
-    update() { const u = A.draft.update, was = A.base.update; return `<p class="soft" style="margin:4px 4px 12px">${t('ap_s')}</p><section class="gl pad"><p style="font-weight:650">${was ? t('ap_now', { v: h(was.version) }) : t('ap_none')}</p><div class="btns">${mine() ? btn(t('ap_mine', { v: h(S.env.version) }), 'adMine', { cls: 'main', icon: 'publish' }) : ''}${btn(t('ap_pick'), 'adApk', { icon: 'app' })}</div>${A.apk ? note('ok', '', t('ap_ready', { v: h(u.version), s: bytes(u.size) })) : ''}${u ? toggle(u.must === true, 'alert', t('ap_must'), t('ap_must_s'), 'adMust') + both('update.text', t('ap_notes'), { long: true, max: 1500 }) + `<div class="btns">${btn(t('ap_clear'), 'adNoUpdate', { cls: 'red' })}</div>` : ''}</section>`; },
-    look() { const l = A.draft.look; return `<p class="soft" style="margin:4px 4px 12px">${t('lk_s')}</p><section class="gl pad"><p class="sub" style="margin-top:0">${t('designs')}</p><div class="designs">${DESIGNS.map(x => `<button class="demo" data-theme="${x[0]}" data-do="adSet" data-arg="look.design=${x[0]}" aria-pressed="${l.design === x[0]}"><i></i><span>${x[1]}</span>${icon('check')}</button>`).join('')}</div><p class="sub">${t('dash')}</p>${chips('look.dash', DASHES, x => icon(x) + t('d_' + x))}</section>`; },
-    switches() { return `<p class="soft" style="margin:4px 4px 12px">${t('x_s')}</p><section class="gl pad" style="padding-top:6px;padding-bottom:6px">${[['apps', 'apps'], ['library', 'library'], ['donate', 'donate'], ['online', 'users'], ['posts', 'posts'], ['kernel', 'kernel'], ['other', 'cable'], ['pc', 'pc'], ['edl', 'edl'], ['rom', 'rom'], ['tools', 'command'], ['load', 'load']].map(x => toggle(A.draft.switches[x[0]], x[1], t('x_' + x[0]), A.draft.switches[x[0]] ? t('on') : t('off'), 'adFlip', 'switches.' + x[0])).join('')}</section>`; },
+    update() { return releaseChecklist() + '<h2>Stable</h2>' + updatePart('update') + '<h2>Beta</h2>' + updatePart('betaUpdate') + `<p class="soft small" style="margin:12px 4px">${updateWords('Only one APK may be staged at a time. The other channel stays unchanged. Save and review the changes before publishing.', 'Ek waqt mein sirf ek APK ready kar sakte hain. Dusra channel tabdeel nahi hoga. Publish se pehle changes check karein.')}</p>`; },
+    look() {
+      const l = A.draft.look, darkDesigns = DESIGNS.filter(x => !LIGHT.includes(x[0])), lightDesigns = DESIGNS.filter(x => LIGHT.includes(x[0]));
+      const designGroup = (key, list) => `<div class="designs">${list.map(x => `<button class="demo" data-theme="${x[0]}" data-do="adSet" data-arg="look.${key}=${x[0]}" aria-pressed="${l[key] === x[0]}"><i></i><span>${x[1]}</span>${icon('check')}</button>`).join('')}</div>`;
+      return `<p class="ad-section-intro soft">${t('lk_s')} ${aw('Users can still choose their personal theme.', 'Users apni theme khud bhi choose kar sakte hain.')}</p><section class="gl pad"><p class="sub" style="margin-top:0">${aw('Default mode', 'Default mode')}</p>${chips('look.mode', ['dark','light','auto'], x => icon(x === 'dark' ? 'night' : x === 'light' ? 'day' : 'daynight') + t('md_' + x))}<p class="sub">${aw('Dark theme', 'Dark theme')}</p>${designGroup('design', darkDesigns)}<p class="sub">${aw('Light theme', 'Light theme')}</p>${designGroup('light', lightDesigns)}<p class="sub">${t('dash')}</p>${chips('look.dash', DASHES, x => icon(x) + t('d_' + x))}</section>`;
+    },
+    switches() {
+      const icons = { apps:'apps', library:'library', donate:'donate', online:'users', posts:'posts', kernel:'kernel', other:'cable', pc:'pc', edl:'edl', rom:'rom', tools:'command', load:'load', deviceLab:'phone', hardwareLab:'check', romLab:'rom', problemFinder:'search', betaChannel:'update' };
+      const keys = Object.keys(DEFAULTS.switches), groups = [['apps','library','donate','online','posts'], ['kernel','other','pc','edl','rom','tools','load'], ['deviceLab','hardwareLab','romLab','problemFinder','betaChannel','smartRom','smartDownloads','snapshotLab','customDashboard','setupWizard','offlineGuides','discoveryMode'],["moduleManager","updateCenter"],["backupVault","appManager","privacyDashboard","storageAnalyzer"],["batteryTimeline","performanceRecorder","audioLab","smartAlerts","smartProfiles"],["rescueCenter","deviceJournal","firmwareTracker","devicePassport","screenshotStudio"],["personalizationStudio","communityHub"]];
+      const labels = [aw('Content and community', 'Content aur community'), aw('Phone and recovery tools', 'Phone aur recovery tools'), aw('Labs and update options', 'Labs aur update options'),aw("Root & updates","Root aur updates"),aw("Backup & storage","Backup aur storage"),aw("Performance & monitoring","Performance aur monitoring"),aw("Recovery & device records","Recovery aur device records"),aw("Personalization & community","Design aur community")];
+      const render = k => toggle(A.draft.switches[k] !== false, icons[k] || 'show', t('x_' + k), t(A.draft.switches[k] !== false ? 'on' : 'off'), 'adFlip', 'switches.' + k);
+      return `<p class="ad-section-intro soft">${t('x_s')}</p>` + groups.map((list,i) => { const present = list.filter(k => keys.includes(k)); return present.length ? `<section class="ad-group"><div class="ad-group-head"><h3>${labels[i]}</h3></div><div class="gl pad" style="padding-top:6px;padding-bottom:6px">${present.map(render).join('')}</div></section>` : ''; }).join('') + keys.filter(k => !groups.flat().includes(k)).map(render).join('');
+    },
     security() { return `${rows(row('repo', t('sc_repo'), h(A.st.repo), '', { end: ' ' }) + row('lock', t('sc_lock'), t('sc_locks'), 'adLock') + row('token', t('sc_new_token'), '', 'adNewToken') + (A.st.fingerCan ? toggle(A.st.finger, 'finger', t('ad_finger'), t('ad_finger_s'), 'adFingerFlip') : ''))}<section class="gl pad" style="margin-top:12px;padding-top:6px">${field('form.old', t('sc_old'), { type: 'password', max: 100 })}${field('form.pass', t('ad_pass'), { type: 'password', hint: t('ad_pass_h'), max: 100 })}${field('form.pass2', t('ad_pass2'), { type: 'password', max: 100 })}<div class="btns">${btn(t('sc_change'), 'adPassword', { icon: 'password', off: A.busy })}</div></section><div class="btns">${btn(t('sc_remove'), 'adForgot', { cls: 'red', icon: 'trash' })}</div>`; }
   };
-  const info = k => { const d = A.draft; return { owner: () => h(d.owner.name), links: () => String(d.links.length), places: () => Object.values(d.places).filter(Boolean).length + ' / 3', posts: () => String(d.posts.length), notice: () => d.notice.on ? t('on') : t('off'), policies: () => String(d.policies.length), donate: () => String(d.donate.length), update: () => d.update ? h(d.update.version) : '-', look: () => DESIGNS.find(x => x[0] === d.look.design)[1], switches: () => Object.keys(d.switches).filter(x => d.switches[x]).length + ' / ' + Object.keys(DEFAULTS.switches).length }[k](); };
+  const info = k => { const d = A.draft; return { owner: () => h(d.owner.name), links: () => String(d.links.length), places: () => Object.values(d.places).filter(Boolean).length + ' / 3', posts: () => String(d.posts.length), notice: () => d.notice.on ? t('on') : t('off'), policies: () => String(d.policies.length), donate: () => String(d.donate.length), update: () => d.update ? h(d.update.version) : '-', look: () => { const design = DESIGNS.find(x => x[0] === d.look.design); return design ? design[1] : h(d.look.design || t('unknown')); }, switches: () => Object.keys(d.switches).filter(x => d.switches[x]).length + ' / ' + Object.keys(DEFAULTS.switches).length }[k](); };
   function draw() {
     if (!A) return; const e = el(), y = e.scrollTop, board = !!A.draft && !['steps', 'lock'].includes(A.view), n = board ? changed().length : 0;
     const title = PARTS.concat([['security', '', 'ad_security']]).find(p => p[0] === A.view);
     e.hidden = false;
-    e.innerHTML = `<div><div class="bartop"><button class="tool" data-do="adBack" aria-label="${t('back')}"><span style="transform:scaleX(-1);display:block">${icon('next')}</span></button><h2>${title ? t(title[2]) : t('admin')}</h2><button class="tool" data-do="lang">${S.lang === 'en' ? 'EN' : 'UR'}</button>${board ? `<button class="tool" data-do="adLock" aria-label="${t('sc_lock')}">${icon('lock')}</button>` : ''}</div>${A.busy && !A.draft && !['steps', 'lock'].includes(A.view) ? `<p class="soft">${t('ad_checking')}</p>` : VIEW[A.view]()}</div>${board ? `<div class="sticky"><div class="btns two">${btn(t('ad_preview'), 'adPreview', { icon: 'show' })}${btn(n ? t('ad_publish') + ` (${n})` : t('ad_publish'), 'adPublish', { cls: 'main', icon: 'publish', off: !n })}</div></div>` : ''}`;
+    e.innerHTML = `<div class="admin-app"><div class="bartop"><button class="tool" data-do="adBack" aria-label="${t('back')}"><span style="transform:scaleX(-1);display:block">${icon('next')}</span></button><h2>${title ? t(title[2]) : t('admin')}</h2><button class="tool" data-do="lang">${S.lang === 'en' ? 'EN' : 'UR'}</button>${board && !demo() ? `<button class="tool" data-do="adLock" aria-label="${t('sc_lock')}">${icon('lock')}</button>` : ''}</div>${demo() ? `<div class="ad-demo-banner">${icon('phone')}<div><b>${aw('LOCAL DEMO · NOT PUBLISHED','LOCAL DEMO · PUBLISH NAHI HOTA')}</b><p class="soft small">${aw('Changes stay on this phone. No login or APK publishing.','Changes isi phone par hain. Login ya APK publish nahi hoga.')}</p></div></div>` : ''}${A.busy && !A.draft && !['steps', 'lock'].includes(A.view) ? `<p class="soft">${t('ad_checking')}</p>` : VIEW[A.view]()}</div>${board ? `<div class="sticky"><div class="btns two">${btn(t('ad_preview'), 'adPreview', { icon: 'show' })}${btn(saveLabel() + (n ? ` (${n})` : ''), 'adPublish', { cls: 'main', icon: demo() ? 'ok' : 'publish', off: !n || A.busy || publishing() })}</div></div>` : ''}`;
     e.scrollTop = y;
   }
 
@@ -100,50 +263,125 @@ const Admin = (() => {
   // ---- publishing ----
   function problem() {
     const d = A.draft, url = u => (u && !isLink(u) ? t('v_url', { u: h(u) }) : ''); if (!d.owner.name.trim()) return t('v_name');
-    for (const [k, , name] of PARTS.filter(p => ['links', 'posts', 'policies', 'donate'].includes(p[0]))) for (const x of d[k]) { if (!(x.title.en || x.title.ur || '').trim()) return t('v_title', { s: t(name) }); if (k === 'links' && !isLink(x.url)) return t('v_url', { u: h(x.url) }); if (k === 'donate' && !(x.value || '').trim()) return t('v_value'); if (url(x.url)) return url(x.url); }
+    for (const [k, , name] of PARTS.filter(p => ['links', 'posts', 'policies', 'donate'].includes(p[0]))) for (const x of d[k]) { if (x.on === false) continue; if (!(x.title.en || x.title.ur || '').trim()) return t('v_title', { s: t(name) }); if (k === 'links' && !isLink(x.url)) return t('v_url', { u: h(x.url) }); if (k === 'donate' && !(x.value || '').trim()) return t('v_value'); if (url(x.url)) return url(x.url); }
     for (const k in d.places) if (url(d.places[k])) return url(d.places[k]);
+    for (const k in d.placeStash) if (url(d.placeStash[k])) return url(d.placeStash[k]);
     return url(d.notice.url);
   }
   function askPublish() {
-    const bad = problem(); if (bad) return toast(bad); const c = changed(); A.pub = null;
-    openSheet(() => t('ad_publish'), () => {
-      const p = A && A.pub; if (!p) return `<p class="soft">${t('ad_pub_q')}</p><ul style="margin:10px 0;padding-left:20px">${c.map(k => `<li>${t(PARTS.find(x => x[0] === k)[2])}</li>`).join('')}</ul><div class="btns">${btn(t('ad_pub_go'), 'adGo', { cls: 'main', icon: 'publish' })}</div>`;
-      const steps = (p.apk ? ['apk'] : []).concat(['save', 'wait']), now = steps.indexOf(p.step);
-      return `<div class="prog">${steps.map((s, i) => { const done = p.end || i < now, on = !p.end && i === now; return `<div class="${done ? 'ok' : on ? 'now' : 'todo'}">${icon(done ? 'ok' : on ? 'update' : 'ring').replace('"i"', on ? '"i spin"' : '"i"')}<span>${t('pb_' + s)}</span></div>`; }).join('')}</div>${p.end ? `<p style="margin-top:14px;font-weight:640">${t(p.live ? 'pb_live' : 'pb_slow')}</p><div class="btns">${btn(t('done'), 'closeSheet', { cls: 'main' })}</div>` : ''}`;
-    });
+    if (!A || !A.draft || A.busy || publishing()) return;
+    const bad = problem(); if (bad) return toast(bad); const c = changed(); if (!c.length) return;
+    A.pub = null;
+    openSheet(() => saveLabel(), () => {
+      const p = A && A.pub; if (!p) return `<p class="soft">${demo() ? aw('Save these changes only on this phone? Nothing will be sent to users.', 'Ye changes sirf is phone par save karein? Users ko kuch nahi jayega.') : t('ad_pub_q')}</p><ul style="margin:10px 0;padding-left:20px">${c.map(k => `<li>${t(PARTS.find(x => x[0] === k)[2])}</li>`).join('')}</ul>${A.apk ? note('app', '', A.apkKey === 'betaUpdate' ? updateWords('APK audience: Beta testers only.', 'APK sirf Beta testers ko milegi.') : updateWords('APK audience: Stable users and eligible Beta users.', 'APK Stable aur munasib Beta users ko milegi.')) + releaseChecklist() : ''}<div class="btns">${btn(demo() ? saveLabel() : t('ad_pub_go'), 'adGo', { cls: 'main', icon: demo() ? 'ok' : 'publish', off: !!A.apk && !releaseReady() })}</div>`;
+      const steps = demo() ? ['save'] : (p.apk ? ['apk'] : []).concat(['save', 'wait']), now = steps.indexOf(p.step);
+      return `<div class="prog">${steps.map((s, i) => { const done = p.end || i < now, on = !p.end && i === now; return `<div class="${done ? 'ok' : on ? 'now' : 'todo'}">${icon(done ? 'ok' : on ? 'update' : 'ring').replace('"i"', on ? '"i spin"' : '"i"')}<span>${demo() ? aw('Saving on this phone','Is phone par save ho raha hai') : t('pb_' + s)}</span></div>`; }).join('')}</div>${p.end ? `<p style="margin-top:14px;font-weight:640">${demo() ? aw('Saved on this phone. Nothing was published.', 'Is phone par save ho gaya. Kuch publish nahi hua.') : t(p.live ? 'pb_live' : 'pb_slow')}</p><div class="btns">${btn(t('done'), 'closeSheet', { cls: 'main' })}</div>` : ''}`;
+    }, { adminPublish: true });
   }
   async function publish() {
-    const c = changed(); A.pub = { step: A.apk ? 'apk' : 'save', apk: !!A.apk }; drawSheet();
+    if (!A || !A.draft || A.busy || publishing()) return;
+    const c = changed(); if (!c.length) return;
+    const bad = problem(); if (bad) return toast(bad);
+    if (!demo() && A.apk && !releaseReady()) return toast(aw('Verify the selected signed APK before publishing.', 'Publish se pehle selected signed APK verify karein.'));
+    const owner = A, local = demo(), request = { data: copy(A.draft), apk: local ? '' : A.apk || '', apkTrack: !local && A.apkKey === 'betaUpdate' ? 'beta' : 'stable', message: local ? 'Local demo changes' : 'V60 Toolkit: ' + c.join(', ') };
+    if (request.apk) { const r=A.release.report; request.releasePin={ code:r.code,version:r.version,size:r.size,track:r.track,sha256:r.sha256,revision:r.revision }; }
+    // Demo must never stage or alter real release metadata, even if an old draft was retained.
+    if (local) { request.data.update = copy(A.base.update); request.data.betaUpdate = copy(A.base.betaUpdate); }
+    A.pub = { step: request.apk ? 'apk' : 'save', apk: !!request.apk }; updatePublishButton(); drawSheet();
     try {
-      const r = await call('publish', { data: A.draft, apk: A.apk || '', message: 'V60 Toolkit: ' + c.join(', ') });
-      A.base = only(merge(r.data)); A.draft = copy(A.base); A.rev = r.data.rev; A.time = r.data.time; A.apk = null; A.pub = { ...A.pub, end: true, live: r.live }; call('draft', { text: null }).catch(oops); S.cloud = merge(r.data); draw(); drawSheet(); window.draw();
-    } catch (e) { A.pub = null; closeSheet(); if (e.code === 'E_LOCKED') { A.view = 'lock'; if (A.st.finger) { draw(); return DO.adFinger(); } } draw(); oops(e); }
+      await flushDraft();
+      const r = await call('publish', request);
+      S.cloud = merge(r.data);
+      if (local && c.includes('look')) applyOwnerLook(S.cloud.look);
+      if (A !== owner) { window.draw(); return; }
+      A.base = only(merge(r.data)); A.draft = copy(A.base); A.rev = r.data.rev; A.time = r.data.time; A.apk = null; A.apkKey = null; A.release = null; A.pub = { ...A.pub, end: true, live: r.live };
+      clearTimeout(saveTimer); pendingDraft = undefined; queueDraft(null);
+      draw(); drawSheet(); window.draw();
+    } catch (e) {
+      if (A !== owner) return oops(e);
+      A.pub = null; if (A.apk) A.release = null; closeSheet();
+      if (!demo() && e && e.code === 'E_LOCKED') { A.view = 'lock'; if (A.st.finger) { draw(); return DO.adFinger(); } }
+      draw(); oops(e);
+    }
   }
 
-  const NEW = { links: () => ({ icon: 'link', title: { en: '', ur: '' }, url: '' }), posts: () => ({ icon: 'news', title: { en: '', ur: '' }, text: { en: '', ur: '' }, url: '', time: Date.now() }), donate: () => ({ icon: 'bank', title: { en: '', ur: '' }, value: '', name: '' }), policies: () => ({ title: { en: '', ur: '' }, text: { en: '', ur: '' } }) };
-  const guard = f => async a => { if (A.busy) return; A.busy = true; draw(); try { await f(a); } catch (e) { oops(e); } if (A) { A.busy = false; draw(); } };
+  const NEW = { links: () => ({ on: true, icon: 'link', title: { en: '', ur: '' }, url: '' }), posts: () => ({ on: true, icon: 'news', title: { en: '', ur: '' }, text: { en: '', ur: '' }, url: '', time: Date.now() }), donate: () => ({ on: true, icon: 'bank', title: { en: '', ur: '' }, value: '', name: '' }), policies: () => ({ on: true, title: { en: '', ur: '' }, text: { en: '', ur: '' } }) };
+  const guard = f => async a => { if (demo() || !A || A.busy || publishing()) return; A.busy = true; draw(); try { await f(a); } catch (e) { oops(e); } if (A) { A.busy = false; draw(); } };
   /** After the password was typed: offers to do without it from now on. Asked once. */
-  const offerFinger = () => { if (A && A.st.open && A.st.fingerCan && !A.st.finger && S.env.set.noFinger !== '1') openSheet(() => t('ad_finger_ask'), () => `<p class="soft">${t('ad_finger_why')}</p><div class="btns">${btn(t('ad_finger_yes'), 'adFingerOn', { cls: 'main', icon: 'finger' })}${btn(t('ad_finger_no'), 'adFingerNo')}</div>`); };
+  const offerFinger = () => { if (!demo() && A && A.st.open && A.st.fingerCan && !A.st.finger && S.env.set.noFinger !== '1') openSheet(() => t('ad_finger_ask'), () => `<p class="soft">${t('ad_finger_why')}</p><div class="btns">${btn(t('ad_finger_yes'), 'adFingerOn', { cls: 'main', icon: 'finger' })}${btn(t('ad_finger_no'), 'adFingerNo')}</div>`); };
   const samePass = () => { if (A.form.pass.length < 8) { toast(t('E_PASSWORD_SHORT')); return false; } if (A.form.pass !== A.form.pass2) { toast(t('ad_pass_diff')); return false; } return true; };
+  const editableList = k => !!(A && A.draft && !A.busy && !publishing() && Object.prototype.hasOwnProperty.call(NEW,k) && Array.isArray(A.draft[k]));
+  const validIndex = (k,i) => editableList(k) && (typeof i === 'number' || typeof i === 'string' && /^\d+$/.test(i)) && Number.isInteger(Number(i)) && Number(i) >= 0 && Number(i) < A.draft[k].length;
   Object.assign(DO, {
-    adBack: back, adStep(n) { A.step = +n; show(1); }, adView(k) { A.view = k; A.item = null; A.form.pass = A.form.pass2 = A.form.old = ''; show(1); }, adItem(i) { A.item = A.item === +i ? null : +i; draw(); },
+    adDemoResetAsk() { if (!demo() || !A || A.busy || publishing()) return; confirmSheet(() => aw('Reset local demo','Local demo reset karein'), () => aw('Remove your demo edits and restore sample settings on this phone? Nothing on GitHub changes.','Demo changes hata kar isi phone par sample settings wapas karein? GitHub par kuch nahi badlega.'), () => btn(aw('Reset local demo','Local demo reset karein'),'adDemoReset',{cls:'red',icon:'undo'})+btn(t('cancel'),'closeSheet')); },
+    async adDemoReset() { if (!demo() || !A || A.busy || publishing()) return; try { closeSheet(); await flushDraft(); await call('adminDemoReset'); pendingDraft=undefined; clearTimeout(saveTimer); await load(); if (S.cloud) { applyOwnerLook(S.cloud.look); window.draw(); } } catch(e) { oops(e); } },
+    adBack: back, adStep(n) { if (demo() || !A) return; A.step = +n; show(1); }, adView(k) { if (!A || A.busy || publishing() || !PARTS.some(x => x[0] === k) && (k !== 'security' || demo())) return; A.view = k; A.item = null; A.deleteTarget = null; if (!demo()) A.form.pass = A.form.pass2 = A.form.old = ''; show(1); }, adItem(i) { if (!editableList(A && A.view) || !validIndex(A.view, i)) return; A.item = A.item === Number(i) ? null : Number(i); draw(); },
     adCheck: guard(async () => { A.found = await call('adminCheck', { repo: A.form.repo.trim().replace(/^https?:\/\/(www\.)?github\.com\//, '').replace(/(\.git)?\/*$/, ''), token: A.form.token.trim() }); A.form.repo = A.found.repo; A.step = 3; }),
     adFinish: guard(async () => { if (!samePass()) return; A.st = await call('adminSetup', { repo: A.form.repo, token: A.form.token.trim(), password: A.form.pass }); A.form = { token: '', repo: '', pass: '', pass2: '', old: '' }; set('admin', '1'); await load(); offerFinger(); }),
     adUnlock: guard(async () => { A.st = await call('adminOpen', { password: A.form.pass }); A.form.pass = ''; await load(); offerFinger(); }),
     adFinger: guard(async () => { try { A.st = await ask3('finger', true, t('ad_finger_t'), t('ad_password')); } catch (e) { if (!A) return; if (e.code === 'E_FINGER_CHANGED') A.st.finger = false; if (e.code === 'E_CANCELLED') return; throw e; } A.form.pass = ''; await load(); }),
-    async adFingerOn() { closeSheet(); try { A.st = await ask3('finger', false, t('ad_finger'), t('cancel')); toast(t('ad_finger_on')); } catch (e) { if (e.code !== 'E_CANCELLED') oops(e); } if (A) draw(); }, adFingerNo() { set('noFinger', '1'); closeSheet(); },
-    async adFingerFlip() { if (!A.st.finger) return DO.adFingerOn(); try { A.st = await call('adminFingerOff'); set('noFinger', '1'); toast(t('ad_finger_off')); } catch (e) { oops(e); } draw(); },
-    async adLock() { keep(); await call('adminLock').catch(oops); close(); }, adForgot() { confirmSheet(() => t('ad_reset'), () => t('ad_forgot_q'), () => hold(t('ad_reset'), 'adReset', { cls: 'red' })); },
-    async adReset() { try { closeSheet(); A.st = await call('adminForget'); A.view = 'steps'; A.step = 1; A.form.repo = A.st.home; A.draft = null; show(1); } catch (e) { oops(e); } }, adNewToken() { A.view = 'steps'; A.step = 1; A.form.repo = A.st.repo || A.st.home; show(1); },
+    async adFingerOn() { if (demo()) return; closeSheet(); try { A.st = await ask3('finger', false, t('ad_finger'), t('cancel')); toast(t('ad_finger_on')); } catch (e) { if (e.code !== 'E_CANCELLED') oops(e); } if (A) draw(); }, adFingerNo() { if (demo()) return; set('noFinger', '1'); closeSheet(); },
+    async adFingerFlip() { if (demo()) return; if (!A.st.finger) return DO.adFingerOn(); try { A.st = await call('adminFingerOff'); set('noFinger', '1'); toast(t('ad_finger_off')); } catch (e) { oops(e); } draw(); },
+    async adLock() { if (!A || A.busy || publishing()) return; keep(); await flushDraft(); if (!demo()) await call('adminLock').catch(oops); close(); }, adForgot() { if (demo()) return; confirmSheet(() => t('ad_reset'), () => t('ad_forgot_q'), () => hold(t('ad_reset'), 'adReset', { cls: 'red' })); },
+    async adReset() { if (demo()) return; try { closeSheet(); A.st = await call('adminForget'); A.view = 'steps'; A.step = 1; A.form.repo = A.st.home; A.draft = null; show(1); } catch (e) { oops(e); } }, adNewToken() { if (demo()) return; A.view = 'steps'; A.step = 1; A.form.repo = A.st.repo || A.st.home; show(1); },
     adPassword: guard(async () => { if (!samePass()) return; await call('adminPassword', { old: A.form.old, password: A.form.pass }); A.form.pass = A.form.pass2 = A.form.old = ''; toast(t('sc_done')); }),
-    adSet(a) { const i = a.indexOf('='); put(a.slice(0, i), a.slice(i + 1)); keep(); draw(); }, adFlip(p) { const v = at(p); put(p, !(v === undefined ? true : v)); keep(); draw(); },
-    adAdd(k) { A.draft[k].unshift(NEW[k]()); A.item = 0; keep(); draw(); }, adAsk(a) { const [k, i] = a.split(':'), x = A.draft[k][+i]; if (!(two(x.title) || x.url || x.value)) return DO.adDrop(a); confirmSheet(() => t('item_delete'), () => t('ad_del_q', { n: h(two(x.title) || x.url || x.value) }), () => btn(t('item_delete'), 'adDrop', { cls: 'red', icon: 'trash', arg: a }) + btn(t('cancel'), 'closeSheet')); }, adDrop(a) { const [k, i] = a.split(':'); A.draft[k].splice(+i, 1); A.item = null; closeSheet(); keep(); draw(); }, adMove(a) { const [k, i, d] = a.split(':'), l = A.draft[k], x = l.splice(+i, 1)[0]; l.splice(+i + +d, 0, x); A.item = null; keep(); draw(); },
-    adPicture: picture, adUse: usePicture,
-    async adApk() { try { const f = await pick(); if (!f) return; const r = await call('apkInfo', { token: f.token }), was = Math.max(A.base.update ? A.base.update.code : 0, 0); if (r.code <= was) return toast(t('ap_old', { v: h(A.base.update.version) })); A.apk = f.token; A.draft.update = news(r); draw(); } catch (e) { oops(e); } },
-    /** The app on this phone goes to everybody: no file to look for. */
-    async adMine(now) { try { const r = await call('myApk'); A.apk = r.token; A.draft.update = news(r); draw(); if (now) askPublish(); } catch (e) { oops(e); } }, adMust() { A.draft.update.must = A.draft.update.must !== true; keep(); draw(); },
-    adNoUpdate() { A.draft.update = null; A.apk = null; keep(); draw(); }, adDiscard() { confirmSheet(() => t('ad_discard'), () => t('ad_discard_q'), () => hold(t('ad_discard'), 'adThrow', { cls: 'red' })); }, adThrow() { A.draft = copy(A.base); A.apk = null; keep(); closeSheet(); draw(); },
-    adPreview() { S.preview = { ...merge(A.draft), rev: A.rev, time: A.time }; el().hidden = true; S.page = 'about'; window.draw(); go('home'); }, adPublish: askPublish, adGo: publish
+    adSet(a) {
+      if (!A || A.busy || publishing() || typeof a !== 'string') return;
+      const i = a.indexOf('='); if (i <= 0) return;
+      const path = a.slice(0,i), v = a.slice(i+1), match = path.match(/^places\.([a-z]+)$/);
+      if (match && placeKeys.includes(match[1])) {
+        const k = match[1];
+        if (v && !isLink(v)) return toast(t('v_url', { u: h(v) }));
+        A.draft.places[k] = v; delete A.draft.placeStash[k];
+      } else if (!demo() || !path.startsWith('form.')) put(path, v);
+      keep(); draw();
+    },
+    adFlip(path) {
+      if (!A || A.busy || publishing() || typeof path !== 'string') return;
+      const m = path.match(/^([a-z]+)\.(\d+)\.on$/), sw = path.match(/^switches\.([A-Za-z]+)$/);
+      if (m ? !validIndex(m[1],m[2]) : sw ? !Object.prototype.hasOwnProperty.call(DEFAULTS.switches, sw[1]) : path !== 'notice.on') return;
+      const v = at(path); put(path, v === false); keep(); draw();
+    },
+    adAdd(k) { if (!editableList(k)) return; A.draft[k].unshift(NEW[k]()); A.item = 0; keep(); draw(); },
+    adAsk(a) {
+      const [k,i] = String(a).split(':'); if (!validIndex(k,i)) return;
+      const x = A.draft[k][Number(i)]; A.deleteTarget = { k, i:Number(i), x };
+      confirmSheet(() => t('item_delete'), () => t('ad_del_q', { n: h(two(x.title) || x.url || x.value || aw('Untitled item', 'Bina naam item')) }), () => btn(t('item_delete'), 'adDrop', { cls:'red', icon:'trash', arg:a }) + btn(t('cancel'), 'closeSheet'));
+    },
+    adDrop(a) {
+      const [k,i] = String(a).split(':'), d = A && A.deleteTarget;
+      if (!d || d.k !== k || d.i !== Number(i) || !validIndex(k,i) || A.draft[k][Number(i)] !== d.x) return;
+      A.draft[k].splice(Number(i),1); A.deleteTarget = null;
+      if (A.item === Number(i)) A.item = null; else if (A.item > Number(i)) A.item--;
+      closeSheet(); keep(); draw();
+    },
+    adMove(a) {
+      const [k,i,d] = String(a).split(':'), from=Number(i), offset=Number(d), to=from+offset;
+      if (!validIndex(k,i) || ![-1,1].includes(offset) || !validIndex(k,to)) return;
+      const l=A.draft[k], x=l.splice(from,1)[0]; l.splice(to,0,x);
+      if (A.item === from) A.item=to; else if(A.item === to) A.item=from;
+      A.deleteTarget=null; keep(); draw();
+    },
+    adPlaceToggle(k) {
+      if (!A || A.busy || publishing() || !placeKeys.includes(k)) return;
+      const p=A.draft.places, stash=A.draft.placeStash;
+      if(p[k]) { stash[k]=p[k]; p[k]=''; }
+      else { const v=stash[k] || DEFAULTS.places[k] || ''; if(!isLink(v)) return toast(t('v_url',{u:h(v)})); p[k]=v; delete stash[k]; }
+      keep(); draw();
+    },
+    adPlaceAsk(k) {
+      if (!A || A.busy || publishing() || !placeKeys.includes(k)) return;
+      A.placeDelete = { k, value: A.draft.places[k], stash: A.draft.placeStash[k] };
+      confirmSheet(() => t('item_delete'), () => t('ad_del_q', { n: t('pl_' + k) }), () => btn(t('item_delete'),'adPlaceDelete',{cls:'red',icon:'trash',arg:k})+btn(t('cancel'),'closeSheet'));
+    },
+    adPlaceDelete(k) { if(!A || A.busy || publishing() || !placeKeys.includes(k) || !A.placeDelete || A.placeDelete.k!==k || A.placeDelete.value!==A.draft.places[k] || A.placeDelete.stash!==A.draft.placeStash[k]) return; A.placeDelete=null; A.draft.places[k]=''; delete A.draft.placeStash[k]; closeSheet(); keep(); draw(); },
+    adPicture: picture, adUse: usePicture, adReleaseCheck: checkRelease,
+    async adApk(k = 'update') { if (demo() || !A || A.busy || publishing() || !['update', 'betaUpdate'].includes(k)) return; try { const f = await pick(); if (!f) return; const r = await call('apkInfo', { token: f.token }); if (stage(r, f.token, k)) await checkRelease(); } catch (e) { oops(e); } },
+    /** The installed app may be staged for a manually confirmed release. */
+    async adMine(now) { if (demo() || !A || A.busy || publishing()) return; try { const k = now === 'betaUpdate' ? 'betaUpdate' : 'update', r = await call('myApk'); if (stage(r, r.token, k)) { await checkRelease(); if (now === 'now') askPublish(); } } catch (e) { oops(e); } }, adMust() { if (demo() || !A || !A.draft.update) return; A.draft.update.must = A.draft.update.must !== true; keep(); draw(); },
+    adNoUpdate(k = 'update') { if (demo() || !A || publishing() || !['update', 'betaUpdate'].includes(k) || !A.draft[k]) return; A.clearUpdate = { k, value:A.draft[k] }; confirmSheet(() => t('ap_clear'), () => aw('Remove this update offer from the draft? It will only disappear after you publish.', 'Is update offer ko draft se hata dein? Publish ke baad hi hatay ga.'), () => btn(t('ap_clear'),'adClearUpdate',{cls:'red',arg:k})+btn(t('cancel'),'closeSheet')); },
+    adClearUpdate(k) { if(demo() || !A || publishing() || !A.clearUpdate || A.clearUpdate.k!==k || A.clearUpdate.value!==A.draft[k]) return; A.clearUpdate=null; A.draft[k] = null; if(staged(k)){A.apk=null;A.apkKey=null;A.release=null;} closeSheet(); keep(); draw(); }, adDiscard() { confirmSheet(() => t('ad_discard'), () => t('ad_discard_q'), () => hold(t('ad_discard'), 'adThrow', { cls: 'red' })); }, adThrow() { A.draft = copy(A.base); A.apk = null; A.apkKey = null; A.release = null; keep(); closeSheet(); draw(); },
+    adPreview() { if (!A || A.busy || publishing()) return; A.lookBeforePreview = { ...S.look }; S.preview = { ...merge(A.draft), rev: A.rev, time: A.time }; applyOwnerLook(S.preview.look); el().hidden = true; S.page = 'about'; window.draw(); go('home'); }, adPublish: askPublish, adGo: publish
   });
-  return { open, back, draw, known: () => S.env.set.admin === '1', shown: () => !!A && !el().hidden, reopen() { if (A) show(-1); }, step(s) { if (A && A.pub) { A.pub.step = s; drawSheet(); } }, type(x) { put(x.dataset.b, x.value); if (!x.dataset.b.startsWith('form.')) keep(); } };
+  return { open, back, draw, publishing, known: () => demo() || S.env.set.admin === '1', shown: () => !!A && !el().hidden, reopen() { if (A) { restorePreviewLook(); window.draw(); show(-1); } }, step(s) { if (A && A.pub) { A.pub.step = s; drawSheet(); } }, type(x) { if (!A || publishing()) return; put(x.dataset.b, x.value); if (!x.dataset.b.startsWith('form.')) { keep(); updatePublishButton(); } } };
 })();

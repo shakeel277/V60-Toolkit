@@ -28,6 +28,7 @@ import dev.lgv60.toolkit.core.Safe;
 import dev.lgv60.toolkit.core.AdbKey;
 import dev.lgv60.toolkit.core.AdbShell;
 import dev.lgv60.toolkit.core.Backup;
+import dev.lgv60.toolkit.core.BackupVault;
 import dev.lgv60.toolkit.core.Edl;
 import dev.lgv60.toolkit.core.Erase;
 import dev.lgv60.toolkit.core.FastRom;
@@ -39,6 +40,8 @@ import dev.lgv60.toolkit.core.Loader;
 import dev.lgv60.toolkit.core.Logs;
 import dev.lgv60.toolkit.core.Rom;
 import dev.lgv60.toolkit.core.Cloud;
+import dev.lgv60.toolkit.core.UpdateTrack;
+import dev.lgv60.toolkit.core.ReleaseCheck;
 import dev.lgv60.toolkit.core.Fail;
 import dev.lgv60.toolkit.core.Fastboot;
 import dev.lgv60.toolkit.core.FileKind;
@@ -134,7 +137,50 @@ final class Engine {
     // ---- entry point ----
 
     Object call(String m, JSONObject a) throws Exception {
+        if (PremiumDevice.handles(m)) return PremiumDevice.call(c, m, a);
+        if (m.equals("moduleManagerInstalled")) return ModuleManager.installed(c, local(true));
+        if (m.equals("moduleManagerCheckUpdate")) return ModuleManager.checkUpdate(c, local(true), a);
+        if (m.equals("moduleManagerInspect")) return a.has("downloadId") ? ModuleManager.inspectDownloaded(c, a.getString("downloadId")) : ModuleManager.inspect(c, src(a));
+        if (m.equals("moduleManagerInstall")) {
+            if (running) throw new Fail("E_BUSY");
+            final Src s = a.has("downloadId") ? null : src(a);
+            final Shell sh = local(true);
+            return start("moduleManagerInstall", a, new Work() { @Override public void run(UiJob j) throws Exception {
+                if (s == null) ModuleManager.installDownloaded(c, sh, a, j); else ModuleManager.install(c, sh, s, a, j);
+            } });
+        }
+        if (m.startsWith("moduleManager")) return ModuleManager.publicCall(m, a);
+        if (m.equals("premiumAppsInventory")) return PremiumApps.inventory(c);
+        if (m.equals("premiumAppsStorage")) { if (!PremiumApps.preview(c) && !storageOk()) throw new Fail("E_STORAGE"); return PremiumApps.storage(c, a.getString("scope")); }
+        if (m.equals("premiumAppsUninstall")) {
+            final Intent i = PremiumApps.uninstallIntent(c, a.getString("pkg")); Ui u = ui;
+            if (u == null || !u.show(i)) throw new Fail("E_INSTALL"); return null;
+        }
+        if (m.equals("premiumAppsExport")) {
+            PremiumApps.ensureProduction(c);
+            if (running) throw new Fail("E_BUSY");
+            final Uri to = takeCreatedPlace(a); final String pkg = a.getString("pkg");
+            final boolean split = a.getBoolean("split"); final long updated = a.getLong("updated");
+            return start("premiumAppsExport", a, new Work() { @Override public void run(UiJob j) throws Exception {
+                PremiumApps.export(c, pkg, split, updated, to, j);
+            } });
+        }
+        if (m.equals("premiumGuidesExport")) { if (running) throw new Fail("E_BUSY"); return PremiumGuides.export(c, takeCreatedPlace(a), a); }
+        if (m.equals("vaultList")) return backupVault().list();
+        if (m.equals("vaultSeal") || m.equals("vaultVerify") || m.equals("vaultRestore")) return vaultWork(m, a);
+        if (m.equals("updateVerify")) { JSONObject result = new JSONObject(); verifiedUpdate(a, result, false); return result; }
+        if (m.equals("smartDownloadExport")) {
+            if (running) throw new Fail("E_BUSY");
+            final Uri to = takeCreatedPlace(a);
+            final String id = a.getString("id");
+            return start("smartDownloadExport", a, new Work() { @Override public void run(UiJob j) throws Exception { SmartDownloads.export(c, id, to, j); } });
+        }
+        if (m.startsWith("smartDownload")) return SmartDownloads.call(c, m, a);
         if (m.equals("env")) return env();
+        if (m.equals("deviceLab")) return DeviceLab.snapshot(c);
+        if (m.equals("deviceLabProbe")) return DeviceLab.probe();
+        if (m.equals("hardwareLab")) return HardwareLab.snapshot(c);
+        if (m.equals("romLabHash")) { final Src s = src(a); return start("romLabHash", a, new Work() { @Override public void run(UiJob j) throws Exception { j.emit("phase", "phase", "check", "name", s.name); JSONObject r = AppPack.inspect(s, j); j.emit("result", "sha256", r.getString("sha256"), "bad", r.getJSONArray("bad"), "zip", r.getBoolean("zip")); } }); }
         if (m.equals("askRoot")) { if (!RootShell.ask()) throw new Fail("E_NO_ROOT"); if (!running) checkOn(new RootShell()); return env(); }
         if (m.equals("askShizuku")) { ShizukuLink.ask(); return null; }
         if (m.equals("parts")) return parts(a);
@@ -212,7 +258,7 @@ final class Engine {
         if (m.equals("auto")) return autoSettings(a);
         if (m.equals("cloud")) return cloud(a.optBoolean("fresh"));
         if (m.equals("online")) return online(a.optBoolean("count"));
-        if (m.equals("install")) return install();
+        if (m.equals("install")) return install(a);
         if (m.equals("draft")) return draft(a);
         if (m.equals("image")) return image(a);
         if (m.equals("apkInfo")) return apkInfo(a);
@@ -382,6 +428,7 @@ final class Engine {
         for (String n : Phone.LUN5) if (names.contains(n)) saved++;
         prefs.edit().putInt("w_saved", saved).putLong("w_last", last).apply();
         Widget.draw(c);
+        StatusWidget.draw(c);
         return r;
     }
 
@@ -1107,30 +1154,69 @@ final class Engine {
         }
     }
 
-    /** Downloads the published APK, checks it, and lets Android ask the user to install it. */
-    private Object install() throws Exception {
-        JSONObject d = cloud(true).optJSONObject("data"), u = d == null ? null : d.optJSONObject("update");
-        if (u == null || u.optInt("code") <= code()) throw new Fail("E_NO_UPDATE");
-        String file = u.getString("file");
-        if (!file.matches("[A-Za-z0-9._-]+\\.apk")) throw new Fail("E_BAD_UPDATE");
-        push("pub", new JSONObject().put("step", "download"));
-        Web w = Web.send("GET", (Cloud.home.equals(d.optString("from")) ? Cloud.home : Cloud.site) + Cloud.DIR + file, null, null, 64 << 20);
+    private String updateChannel() { return prefs.getString("ui_updateChannel", "stable"); }
+
+    /** Fetch and verify only a known publisher APK, never a path or URL supplied by the interface. */
+    private byte[] publishedApk(String from, JSONObject u) throws Exception {
+        if (!UpdateTrack.valid(u)) throw new Fail("E_BAD_UPDATE");
+        Web w = Web.send("GET", from + Cloud.DIR + u.getString("file"), null, null, UpdateTrack.MAX_APK);
         if (w.code != 200) throw new Fail("E_OFFLINE");
-        if (!Io.hex(Io.sha().digest(w.body)).equals(u.getString("sha256"))) throw new Fail("E_BAD_UPDATE");
-        File f = new File(c.getCacheDir(), "update.apk");
-        FileOutputStream o = new FileOutputStream(f);
-        try { o.write(w.body); } finally { Io.close(o); }
-        if (apk(f).getInt("code") <= code()) throw new Fail("E_BAD_UPDATE");
+        if (w.body.length != u.getLong("size") || !Io.hex(Io.sha().digest(w.body)).equalsIgnoreCase(u.getString("sha256"))) throw new Fail("E_BAD_UPDATE");
+        return w.body;
+    }
+
+    /** The Android package manager checks the package and signer, before anything is submitted. */
+    private JSONObject checkedApk(byte[] bytes) throws Exception {
+        File f = File.createTempFile("update-", ".apk", c.getCacheDir());
+        try {
+            FileOutputStream o = new FileOutputStream(f);
+            try { o.write(bytes); } finally { Io.close(o); }
+            return apk(f).put("sha256", Io.hex(Io.sha().digest(bytes)));
+        } finally { f.delete(); }
+    }
+
+    /** Verifies the exact offer selected by the user, with the current app signer. */
+    private byte[] verifiedUpdate(JSONObject a, JSONObject result, boolean installing) throws Exception {
+        JSONObject d = cloud(true).optJSONObject("data"), u = UpdateTrack.choose(d, updateChannel());
+        if (u == null || u.optInt("code") <= code()) throw new Fail("E_NO_UPDATE");
+        String track = u == d.optJSONObject(UpdateTrack.BETA) ? "beta" : "stable";
+        // A newly published build, or a preference change, must be shown to the user before download.
+        if (!UpdateTrack.matchesOffer(a, u, track)) throw new Fail("E_BAD_UPDATE");
+        push("updateCenter", new JSONObject().put("step", "download"));
+        if (installing) push("pub", new JSONObject().put("step", "download"));
+        byte[] bytes = publishedApk(Cloud.home.equals(d.optString("from")) ? Cloud.home : Cloud.site, u);
+        push("updateCenter", new JSONObject().put("step", "verify"));
+        JSONObject info = checkedApk(bytes);
+        if (info.getInt("code") != u.getInt("code") || info.getInt("code") <= code() || !u.getString("version").equals(info.getString("version"))) throw new Fail("E_BAD_UPDATE");
+        for (java.util.Iterator<String> keys = info.keys(); keys.hasNext();) {
+            String k = keys.next(); result.put(k, info.get(k));
+        }
+        result.put("verified", true);
+        return bytes;
+    }
+
+    /** Downloads the selected publisher APK, verifies it, then asks Android to install it. */
+    private Object install(JSONObject a) throws Exception {
+        byte[] bytes = verifiedUpdate(a, new JSONObject(), true);
+        push("updateCenter", new JSONObject().put("step", "install"));
         PackageInstaller pi = c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         sp.setAppPackageName(c.getPackageName());
         int id = pi.createSession(sp);
-        PackageInstaller.Session ses = pi.openSession(id);
+        PackageInstaller.Session ses = null;
+        boolean committed = false;
         try {
-            java.io.OutputStream out = ses.openWrite("app", 0, w.body.length);
-            try { out.write(w.body); ses.fsync(out); } finally { Io.close(out); }
+            ses = pi.openSession(id);
+            java.io.OutputStream out = ses.openWrite("app", 0, bytes.length);
+            try { out.write(bytes); ses.fsync(out); } finally { Io.close(out); }
             ses.commit(Compat.reply(c, INSTALLED, 2).getIntentSender());
-        } finally { ses.close(); }
+            committed = true;
+            push("updateCenter", new JSONObject().put("step", "submitted"));
+        } finally {
+            if (ses != null) ses.close();
+            // Do not leave a half-written installation session when a write or commit fails.
+            if (!committed) try { pi.abandonSession(id); } catch (Exception ignored) { }
+        }
         return null;
     }
 
@@ -1141,6 +1227,7 @@ final class Engine {
         if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT);
             if (ask != null) try { c.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e) { toast("E_INSTALL"); }
+            else toast("E_INSTALL");
         } else if (st == PackageInstaller.STATUS_FAILURE_ABORTED) toast("E_CANCELLED_INSTALL");
         else if (st != PackageInstaller.STATUS_SUCCESS) toast("E_INSTALL");
     }
@@ -1152,12 +1239,35 @@ final class Engine {
         PackageInfo p = c.getPackageManager().getPackageArchiveInfo(f.getPath(), PackageManager.GET_SIGNATURES);
         if (p == null || !c.getPackageName().equals(p.packageName)) throw new Fail("E_NOT_THIS_APP");
         PackageInfo mine = c.getPackageManager().getPackageInfo(c.getPackageName(), PackageManager.GET_SIGNATURES);
-        if (p.signatures != null && p.signatures.length > 0 && mine.signatures != null && !Arrays.equals(p.signatures, mine.signatures)) throw new Fail("E_OTHER_KEY");
-        return new JSONObject().put("version", p.versionName).put("code", p.versionCode).put("size", f.length());
+        if (p.signatures == null || p.signatures.length == 0 || mine.signatures == null || mine.signatures.length == 0 || !Arrays.equals(p.signatures, mine.signatures)) throw new Fail("E_OTHER_KEY");
+        List<String> fingerprints = new ArrayList<>();
+        for (android.content.pm.Signature sig : p.signatures) fingerprints.add(Io.hex(Io.sha().digest(sig.toByteArray())));
+        java.util.Collections.sort(fingerprints);
+        return new JSONObject().put("version", p.versionName).put("code", p.versionCode).put("size", f.length())
+                .put("packageName", p.packageName).put("signerSha256", new JSONArray(fingerprints));
     }
 
     private int code() {
         try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode; } catch (Exception e) { return 0; }
+    }
+
+    private BackupVault backupVault() { return new BackupVault(new File(c.getFilesDir(), "backup-vault"), folder()); }
+
+    private Object vaultWork(final String m, final JSONObject a) throws Exception {
+        if (!m.equals("vaultVerify") && !storageOk()) throw new Fail("E_STORAGE");
+        final String password = a.getString("password"); a.remove("password");
+        final String kind = a.optString("kind"), source = a.optString("source"), id = a.optString("id");
+        return start(m, new JSONObject().put("title", a.optString("title", m)), new Work() {
+            @Override public void run(UiJob j) throws Exception {
+                BackupVault v = backupVault();
+                j.emit("phase", "phase", "check", "name", "Vault");
+                if (m.equals("vaultSeal")) j.emit("result", "id", v.seal(kind, source, password, j));
+                else {
+                    JSONObject r = m.equals("vaultRestore") ? v.restore(id, password, j) : v.verify(id, password, j);
+                    j.emit("result", "verified", r.getBoolean("verified"), "folder", r.optString("folder"));
+                }
+            }
+        });
     }
 
     // ---- admin: only useful with the owner's GitHub token ----
@@ -1222,28 +1332,81 @@ final class Engine {
             base = d == null ? new byte[0] : d;
             return new JSONObject().put("data", d == null ? JSONObject.NULL : new JSONObject(new String(d, "UTF-8")));
         }
+        if (m.equals("adminReleaseCheck")) {
+            JSONObject old = checkedPublishedRevision(g, dir, branch, base);
+            return inspectRelease(Cloud.base(s.getString("repo")), old, a.optString("apkTrack"),
+                    readPickedApk(a.getString("apk")), a);
+        }
         if (m.equals("publish")) return publish(g, Cloud.base(s.getString("repo")), dir, branch, a);
         throw new Fail("E_UNKNOWN", m);
     }
 
+    /** Refresh the exact revision observed by the owner, before preflight or any release upload. */
+    private JSONObject checkedPublishedRevision(GitHub g, String dir, String branch, byte[] expected) throws Exception {
+        if (expected == null) throw new Fail("E_CONFLICT");
+        byte[] current = g.read(dir + Cloud.FILE, branch);
+        if (expected.length == 0 ? current != null : !Arrays.equals(expected, current)) throw new Fail("E_CONFLICT");
+        return expected.length == 0 ? new JSONObject() : new JSONObject(new String(expected, "UTF-8"));
+    }
+
+    private byte[] readPickedApk(String token) throws Exception {
+        Src s = src(new JSONObject().put("token", token));
+        InputStream in = s.open();
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            copyApk(in, out); return out.toByteArray();
+        } finally { Io.close(in); }
+    }
+
+    /** A read-only, honest release report; production publish calls the same gate again. */
+    private JSONObject inspectRelease(String from, JSONObject old, String track, byte[] bytes, JSONObject shown) throws Exception {
+        JSONObject info = checkedApk(bytes);
+        if (shown.optInt("code") != info.getInt("code") || !info.getString("version").equals(shown.optString("version"))
+                || shown.optLong("size") != bytes.length) throw new Fail("E_BAD_UPDATE", "Picked APK changed; select it again");
+        JSONObject report = ReleaseCheck.policy(old, info, track);
+        JSONObject stable = old.optJSONObject(UpdateTrack.STABLE), beta = old.optJSONObject(UpdateTrack.BETA);
+        JSONObject baseline = stable != null ? stable : beta;
+        if (baseline != null) {
+            JSONObject previous = checkedApk(publishedApk(from, baseline));
+            if (previous.getInt("code") != baseline.optInt("code") || !previous.getString("version").equals(baseline.optString("version")))
+                throw new Fail("E_BAD_UPDATE", "Published baseline version does not match its APK");
+            report.put("baseline", stable != null ? "stable" : "beta").put("baselineSha256", previous.getString("sha256"))
+                    .put("originalSignerVerified", true);
+        } else report.put("baseline", "none").put("originalSignerVerified", JSONObject.NULL);
+        return report.put("ready", true).put("track", track).put("revision", old.optInt("rev"))
+                .put("code", info.getInt("code")).put("version", info.getString("version")).put("size", bytes.length)
+                .put("packageName", info.getString("packageName")).put("sha256", info.getString("sha256"))
+                .put("signerSha256", info.getJSONArray("signerSha256"));
+    }
+
     private JSONObject publish(GitHub g, String from, String dir, String branch, JSONObject a) throws Exception {
-        if (base == null) throw new Fail("E_CONFLICT");
         JSONObject data = a.getJSONObject("data");
-        int rev = (base.length == 0 ? 0 : new JSONObject(new String(base, "UTF-8")).optInt("rev")) + 1;
+        byte[] expected = base;
+        JSONObject old = checkedPublishedRevision(g, dir, branch, expected);
+        int rev = old.optInt("rev") + 1;
+        if (!data.has(UpdateTrack.BETA) && old.has(UpdateTrack.BETA)) data.put(UpdateTrack.BETA, old.opt(UpdateTrack.BETA));
         String apkToken = a.optString("apk");
         if (!apkToken.isEmpty()) {
+            String track = a.optString("apkTrack", "stable");
+            if (!"stable".equals(track) && !"beta".equals(track)) throw new Fail("E_BAD_UPDATE");
+            boolean beta = "beta".equals(track);
+            String key = beta ? UpdateTrack.BETA : UpdateTrack.STABLE;
+            byte[] b = readPickedApk(apkToken);
+            JSONObject u = data.getJSONObject(key);
+            JSONObject info = inspectRelease(from, old, track, b, u);
+            if (!ReleaseCheck.matchesPin(a.optJSONObject("releasePin"), info, track, old.optInt("rev")))
+                throw new Fail("E_BAD_UPDATE", "APK or channel changed since review; verify it again");
+            int code = info.getInt("code");
             push("pub", new JSONObject().put("step", "apk"));
-            Src s = src(new JSONObject().put("token", apkToken));
-            byte[] b = Io.readAll(s.open());
-            JSONObject u = data.getJSONObject("update");
-            String name = "V60-Toolkit-" + u.getInt("code") + ".apk";
-            g.write(dir + name, branch, b, "V60 Toolkit " + u.getString("version") + " APK", null);
-            u.put("file", name).put("size", b.length).put("sha256", Io.hex(Io.sha().digest(b)));
+            String name = "V60-Toolkit-" + (beta ? "beta-" : "") + code + ".apk";
+            g.create(dir + name, branch, b, "V60 Toolkit " + u.getString("version") + (beta ? " Beta" : "") + " APK");
+            u.put("file", name).put("size", b.length).put("sha256", info.getString("sha256"));
+            if (beta) u.put("must", false);
         }
         push("pub", new JSONObject().put("step", "save"));
         byte[] out = data.put("v", 1).put("rev", rev).put("time", System.currentTimeMillis()).toString(1).getBytes("UTF-8");
         if (out.length > 900000) throw new Fail("E_TOO_LONG");
-        g.write(dir + Cloud.FILE, branch, out, a.optString("message", "V60 Toolkit data"), base.length == 0 ? null : base);
+        g.write(dir + Cloud.FILE, branch, out, a.optString("message", "V60 Toolkit data"), expected);
         base = out;
         push("pub", new JSONObject().put("step", "wait"));
         boolean live = false;
@@ -1275,12 +1438,30 @@ final class Engine {
         return new JSONObject().put("src", "data:image/jpeg;base64," + dev.lgv60.toolkit.core.Base64.encode(out.toByteArray()));
     }
 
+    private static void copyApk(InputStream in, java.io.OutputStream out) throws IOException {
+        byte[] buffer = new byte[16384];
+        long total = 0;
+        int n;
+        while ((n = in.read(buffer)) != -1) {
+            if (n == 0) continue;
+            total += n;
+            if (total > UpdateTrack.MAX_APK) throw new Fail("E_BAD_UPDATE");
+            out.write(buffer, 0, n);
+        }
+        if (total == 0) throw new Fail("E_BAD_UPDATE");
+    }
+
     private JSONObject apkInfo(JSONObject a) throws Exception {
         Src s = src(a);
-        File f = new File(c.getCacheDir(), "picked.apk");
-        FileOutputStream o = new FileOutputStream(f);
-        try { o.write(Io.readAll(s.open())); } finally { Io.close(o); }
-        try { return apk(f); } finally { f.delete(); }
+        File f = File.createTempFile("picked-", ".apk", c.getCacheDir());
+        try {
+            InputStream in = s.open();
+            try {
+                FileOutputStream o = new FileOutputStream(f);
+                try { copyApk(in, o); } finally { Io.close(o); }
+            } finally { Io.close(in); }
+            return apk(f);
+        } finally { f.delete(); }
     }
 
     /** The app as it runs on this phone, ready to be published: its own APK, without looking for the file. */
@@ -1682,18 +1863,37 @@ final class Engine {
     // ---- one locked file for Google Drive or another place ----
 
     private final Map<String, Uri> places = new HashMap<String, Uri>();
+    private final HashSet<String> createdPlaces = new HashSet<String>();
 
     /** Called by the activity when the user has chosen where a file goes, or which one to bring back. */
     JSONObject place(Uri u, String name, long size) throws JSONException {
+        return place(u, name, size, false);
+    }
+    JSONObject place(Uri u, String name, long size, boolean created) throws JSONException {
         synchronized (places) {
             String t = "u" + nextPick++;
             places.put(t, u);
+            if (created && "content".equals(u.getScheme())) createdPlaces.add(t);
             return new JSONObject().put("token", t).put("name", name).put("size", size);
         }
     }
 
     private Uri place(JSONObject a) throws Fail {
-        synchronized (places) { Uri u = places.get(a.optString("token")); if (u == null) throw new Fail("E_PICK_AGAIN"); return u; }
+        synchronized (places) {
+            String t = a.optString("token"); Uri u = places.get(t);
+            if (u == null) throw new Fail("E_PICK_AGAIN");
+            createdPlaces.remove(t); // A token used by another operation cannot be reused for download export.
+            return u;
+        }
+    }
+    private Uri takeCreatedPlace(JSONObject a) throws Fail {
+        synchronized (places) {
+            String t = a.optString("token");
+            Uri u = places.get(t);
+            if (u == null || !"content".equals(u.getScheme()) || !createdPlaces.remove(t)) throw new Fail("E_PICK_AGAIN");
+            places.remove(t); // New-document selection is single use; a fetched document is never accepted.
+            return u;
+        }
     }
 
     private Object cloudSend(final JSONObject a) throws Exception {
@@ -1878,10 +2078,10 @@ final class Engine {
     }
 
     /** What could be new in the published data: the update's number, the notice, and the posts. */
-    private static JSONObject news(JSONObject d) {
+    private JSONObject news(JSONObject d) {
         JSONObject r = new JSONObject();
         try {
-            JSONObject u = d.optJSONObject("update"), n = d.optJSONObject("notice");
+            JSONObject u = UpdateTrack.choose(d, updateChannel()), n = d.optJSONObject("notice");
             r.put("code", u == null ? 0 : u.optInt("code"));
             r.put("notice", n != null && n.optBoolean("on") ? String.valueOf(n.opt("text")) : "");
             JSONArray posts = d.optJSONArray("posts"), p = new JSONArray();
@@ -1908,8 +2108,11 @@ final class Engine {
         if (old.isEmpty()) return;
         JSONObject was = new JSONObject(old);
         boolean ur = urdu();
-        JSONObject u = d.optJSONObject("update");
-        if (now.optInt("code") > was.optInt("code") && now.optInt("code") > code()) Compat.tell(c, 72, ur ? "V60 Toolkit " + u.optString("version") + " aa gaya he" : "V60 Toolkit " + u.optString("version") + " is out", words(u.opt("text"), ur));
+        JSONObject u = UpdateTrack.choose(d, updateChannel());
+        if (u != null && now.optInt("code") > was.optInt("code") && now.optInt("code") > code()) {
+            String version = u.optString("version") + (u == d.optJSONObject(UpdateTrack.BETA) ? " (Beta)" : "");
+            Compat.tell(c, 72, ur ? "V60 Toolkit " + version + " aa gaya he" : "V60 Toolkit " + version + " is out", words(u.opt("text"), ur));
+        }
         if (!now.optString("notice").isEmpty() && !now.optString("notice").equals(was.optString("notice"))) Compat.tell(c, 73, "V60 Toolkit", words(d.getJSONObject("notice").opt("text"), ur));
         List<String> known = strings(was.optJSONArray("posts"));
         JSONArray posts = d.optJSONArray("posts");

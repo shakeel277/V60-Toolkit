@@ -35,7 +35,7 @@ assert.equal(state().mode,'auto'); assert.equal(run('theme()'),'mint'); assert.e
 run("setCase({dash52:'1',look:JSON.stringify({design:'classy',light:'pearl',dash:'duo',mode:'light'})})");
 assert.deepEqual([state().design,state().light,state().dash,state().mode],['command','commandlight','commanddeck','light']);
 run('mood()'); assert.equal(bars.at(-1).light,true); assert.equal(run('theme()'),'commandlight');
-run("setCase({dash52:'1',look:JSON.stringify({design:'ember',light:'mint',dash:'map',mode:'auto'})})");
+run("setCase({dash52:'1',look:JSON.stringify({design:'ember',light:'mint',dash:'map',mode:'auto',layoutGeneration:1})})");
 assert.deepEqual([state().design,state().light,state().dash,state().mode],['ember','mint','map','auto']);
 assert.equal(run('theme()'),'mint'); run('S.env.night=true;mood()'); assert.equal(run('theme()'),'ember'); assert.equal(bars.at(-1).light,false);
 run("useDesign('commandlight');mood()");

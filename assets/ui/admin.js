@@ -10,7 +10,7 @@ const Admin = (() => {
   const GROUPS = [
     [['owner', 'links', 'places'], ['Profile & links', 'Profile aur links'], ['Edit the identity and destinations users see', 'Users ko nazar aane wali profile aur links badlein']],
     [['posts', 'notice', 'policies', 'donate'], ['Community & content', 'Community aur content'], ['Manage information, announcements and donations', 'Maloomat, notices aur donations manage karein']],
-    [['look', 'switches'], ['Appearance & features', 'Design aur features'], ['Choose new-user defaults and turn features on or off', 'Naye users ke defaults aur features on/off karein']],
+    [['look', 'switches'], ['Appearance & features', 'Design aur features'], ['Choose default designs, apply a dashboard once to all users, and manage features', 'Default design, sab users ko ek baar apply, aur features manage karein']],
     [['update'], ['App releases', 'App releases'], ['Manage Stable and Beta updates', 'Stable aur Beta updates manage karein']]
   ];
   let A = null, saveTimer, pendingDraft, saveChain = Promise.resolve(), crop = null;
@@ -139,7 +139,7 @@ const Admin = (() => {
     }
     A.busy = false; show(1);
   }
-  function show(dir) { draw(); const x = el().firstChild; el().scrollTop = 0; if (x && S.look.motion) { x.style.setProperty('--dir', dir); x.classList.add('enter'); setTimeout(() => x.classList.remove('enter'), 900); } }
+  function show() { draw(); el().scrollTop = 0; }
   function close() { flushDraft(); restorePreviewLook(); A = null; el().hidden = true; el().innerHTML = ''; draw2(); }
   const draw2 = () => window.draw();
   function back() { if (!A) return false; if (publishing() || A.busy) return true; if (el().hidden) { DO.leavePreview(); return true; } if (['board', 'lock', 'steps'].includes(A.view)) { if (A.view === 'steps' && A.step > 1) { A.step--; show(-1); } else close(); } else { A.view = 'board'; show(-1); } return true; }
@@ -188,6 +188,40 @@ const Admin = (() => {
     if (DASHES.includes(l.dash)) S.look.dash = l.dash;
     if (typeof mood === 'function') mood();
   }
+  function rolloutPending() {
+    return !!(A && A.draft && A.draft.look && A.draft.look.rollout && A.draft.look.rollout.rev === Number(A.rev) + 1);
+  }
+  function lookSnapshot() {
+    const l = A.draft.look;
+    return {rev:Number(A.rev)+1, design:l.design, light:l.light, mode:l.mode, dash:l.dash};
+  }
+  function syncQueuedLook() {
+    if (rolloutPending()) A.draft.look.rollout = lookSnapshot();
+  }
+  function draftName(id, kind, fallback) {
+    const a = A.draft.look && A.draft.look.appearance, names = a && a[kind];
+    return typeof (names && names[id]) === 'string' && names[id].trim() ? names[id].trim().slice(0,36) : fallback;
+  }
+  function appearancePanel() {
+    const label=aw('Dashboard text and design names','Dashboard text aur design names');
+    const help=aw('This text and display names apply to all themes after publishing. Blank fields keep the built-in name. IDs and tool actions never change.','Publish ke baad text aur display names sab themes par apply honge. Khali field default name rakhegi. IDs aur tool actions same rahenge.');
+    const group=(kind,choices)=>choices.map(x=>field('look.appearance.'+kind+'.'+x[0],x[1],{max:36,ph:x[1],hint:aw('ID: ','ID: ')+x[0]})).join('');
+    return '<section class="gl pad ad-appearance"><h3>'+label+'</h3><p class="soft small">'+help+'</p>'
+      + both('look.appearance.title',aw('Dashboard title','Dashboard title'),{max:52,ph:'Command Center'})
+      + both('look.appearance.subtitle',aw('Custom message','Custom message'),{max:110,long:true,rows:2})
+      + both('look.appearance.badge',aw('Small badge','Chota badge'),{max:28,ph:aw('Optional','Optional')})
+      + '<details class="ad-name-list" open><summary>'+aw('Rename all themes','Sab themes ke names badlein')+' ('+DESIGNS.length+')</summary>'+group('themeNames',DESIGNS)+'</details>'
+      + '<details class="ad-name-list"><summary>'+aw('Rename all dashboards','Sab dashboard names badlein')+' ('+DASHES.length+')</summary>'+group('dashboardNames',DASHES.map(id=>[id,t('d_'+id)]))+'</details></section>';
+  }
+  function rolloutPanel() {
+    const pending = rolloutPending(), l = A.draft.look, previous = A.base.look && A.base.look.rollout;
+    const name = DESIGNS.find(x => x[0] === (l.mode === 'light' ? l.light : l.design));
+    const heading = aw('Apply design once to all users','Sab users ko ek baar design apply karein');
+    const hint = demo() ? aw('In local demo, nothing is sent to other phones.','Local demo mein dusre phones ko kuch nahi jata.') : aw('Normally these defaults affect new users. Queue a one-time rollout and publish when ready. Existing users receive the selected theme and dashboard once, then they can change either themselves.','Aam tor par defaults naye users ke liye hain. Ek baar apply queue karein aur publish karein. Purane users ko selected design/dashboard ek baar milega, phir user khud badal sakta hai.');
+    return '<section class="gl pad ad-look-rollout"><h3>'+heading+'</h3><p class="soft small">'+hint+'</p><div class="ad-look-summary"><b>'+h(draftName(name ? name[0] : l.design,'themeNames',name ? name[1] : l.design))+'</b><span>'+h(draftName(l.dash,'dashboardNames',t('d_'+l.dash)))+' · '+t('md_'+l.mode)+'</span></div>'
+      + (pending ? note('ok','',aw('Queued for next publish. Settings above will be used.','Agli publish ke liye ready. Upar wali settings apply hongi.')) : previous ? '<p class="soft small">'+aw('Last rollout revision: ','Aakhri rollout revision: ')+h(previous.rev)+'</p>' : '')
+      + '<div class="btns">'+btn(aw('Command Center defaults','Command Center defaults'),'adLookDefaults',{icon:'look'})+btn(pending ? aw('Cancel queued rollout','Queued rollout cancel karein') : heading,pending?'adRolloutCancel':'adRolloutAsk',{cls:pending?'red':'main',icon:pending?'close':'users'})+'</div></section>';
+  }
   function restorePreviewLook() {
     if (!A || !A.lookBeforePreview) return;
     Object.assign(S.look, A.lookBeforePreview); A.lookBeforePreview = null;
@@ -224,13 +258,13 @@ const Admin = (() => {
     update() { return releaseChecklist() + '<h2>Stable</h2>' + updatePart('update') + '<h2>Beta</h2>' + updatePart('betaUpdate') + `<p class="soft small" style="margin:12px 4px">${updateWords('Only one APK may be staged at a time. The other channel stays unchanged. Save and review the changes before publishing.', 'Ek waqt mein sirf ek APK ready kar sakte hain. Dusra channel tabdeel nahi hoga. Publish se pehle changes check karein.')}</p>`; },
     look() {
       const l = A.draft.look, darkDesigns = DESIGNS.filter(x => !LIGHT.includes(x[0])), lightDesigns = DESIGNS.filter(x => LIGHT.includes(x[0]));
-      const designGroup = (key, list) => `<div class="designs">${list.map(x => `<button class="demo" data-theme="${x[0]}" data-do="adSet" data-arg="look.${key}=${x[0]}" aria-pressed="${l[key] === x[0]}"><i></i><span>${x[1]}</span>${icon('check')}</button>`).join('')}</div>`;
-      return `<p class="ad-section-intro soft">${t('lk_s')} ${aw('Users can still choose their personal theme.', 'Users apni theme khud bhi choose kar sakte hain.')}</p><section class="gl pad"><p class="sub" style="margin-top:0">${aw('Default mode', 'Default mode')}</p>${chips('look.mode', ['dark','light','auto'], x => icon(x === 'dark' ? 'night' : x === 'light' ? 'day' : 'daynight') + t('md_' + x))}<p class="sub">${aw('Dark theme', 'Dark theme')}</p>${designGroup('design', darkDesigns)}<p class="sub">${aw('Light theme', 'Light theme')}</p>${designGroup('light', lightDesigns)}<p class="sub">${t('dash')}</p>${chips('look.dash', DASHES, x => icon(x) + t('d_' + x))}</section>`;
+      const designGroup = (key, list) => `<div class="designs">${list.map(x => `<button class="demo" data-theme="${x[0]}" data-do="adSet" data-arg="look.${key}=${x[0]}" aria-pressed="${l[key] === x[0]}"><i></i><span>${h(draftName(x[0],'themeNames',x[1]))}</span>${icon('check')}</button>`).join('')}</div>`;
+      return `<p class="ad-section-intro soft">${aw('Choose the theme, mode and home dashboard. New users start here; rollouts are optional.', 'Design, mode aur home dashboard choose karein. Naye users isi se start karenge; rollout optional hai.')}</p><section class="gl pad"><p class="sub" style="margin-top:0">${aw('Default mode', 'Default mode')}</p>${chips('look.mode', ['dark','light','auto'], x => icon(x === 'dark' ? 'night' : x === 'light' ? 'day' : 'daynight') + t('md_' + x))}<p class="sub">${aw('Dark theme', 'Dark theme')}</p>${designGroup('design', darkDesigns)}<p class="sub">${aw('Light theme', 'Light theme')}</p>${designGroup('light', lightDesigns)}<p class="sub">${t('dash')}</p>${chips('look.dash', DASHES, x => icon(x) + h(draftName(x,'dashboardNames',t('d_' + x))))}</section>${rolloutPanel()}${appearancePanel()}`;
     },
     switches() {
       const icons = { apps:'apps', library:'library', donate:'donate', online:'users', posts:'posts', kernel:'kernel', other:'cable', pc:'pc', edl:'edl', rom:'rom', tools:'command', load:'load', deviceLab:'phone', hardwareLab:'check', romLab:'rom', problemFinder:'search', betaChannel:'update' };
-      const keys = Object.keys(DEFAULTS.switches), groups = [['apps','library','donate','online','posts'], ['kernel','other','pc','edl','rom','tools','load'], ['deviceLab','hardwareLab','romLab','problemFinder','betaChannel','smartRom','smartDownloads','snapshotLab','customDashboard','setupWizard','offlineGuides','discoveryMode'],["moduleManager","updateCenter"],["backupVault","appManager","privacyDashboard","storageAnalyzer"],["batteryTimeline","performanceRecorder","audioLab","smartAlerts","smartProfiles"],["rescueCenter","deviceJournal","firmwareTracker","devicePassport","screenshotStudio"],["personalizationStudio","communityHub"]];
-      const labels = [aw('Content and community', 'Content aur community'), aw('Phone and recovery tools', 'Phone aur recovery tools'), aw('Labs and update options', 'Labs aur update options'),aw("Root & updates","Root aur updates"),aw("Backup & storage","Backup aur storage"),aw("Performance & monitoring","Performance aur monitoring"),aw("Recovery & device records","Recovery aur device records"),aw("Personalization & community","Design aur community")];
+      const keys = Object.keys(DEFAULTS.switches), groups = [['apps','library','donate','online','posts'], ['kernel','other','pc','edl','rom','tools','load'], ['deviceLab','hardwareLab','romLab','problemFinder','betaChannel','smartRom','smartDownloads','snapshotLab','customDashboard','setupWizard','offlineGuides','discoveryMode'],["moduleManager","updateCenter"],["backupVault","appManager","privacyDashboard","storageAnalyzer"],["batteryTimeline","performanceRecorder","audioLab","smartAlerts","smartProfiles"],["rescueCenter","deviceJournal","firmwareTracker","devicePassport","screenshotStudio"],["personalizationStudio","communityHub"],["homeHeaderText","homeStats","homeBattery","homeStorage","homeRam","homeTemperature","homeQuickActions","homeBackupCoverage","homeCableStatus","homeSummary","homeActivity","homeCommunityNews","homeDeviceDetails","homeSmartAlertCard"]];
+      const labels = [aw('Content and community', 'Content aur community'), aw('Phone and recovery tools', 'Phone aur recovery tools'), aw('Labs and update options', 'Labs aur update options'),aw("Root & updates","Root aur updates"),aw("Backup & storage","Backup aur storage"),aw("Performance & monitoring","Performance aur monitoring"),aw("Recovery & device records","Recovery aur device records"),aw("Personalization & community","Design aur community"),aw("Dashboard cards & visibility","Dashboard cards aur visibility")];
       const render = k => toggle(A.draft.switches[k] !== false, icons[k] || 'show', t('x_' + k), t(A.draft.switches[k] !== false ? 'on' : 'off'), 'adFlip', 'switches.' + k);
       return `<p class="ad-section-intro soft">${t('x_s')}</p>` + groups.map((list,i) => { const present = list.filter(k => keys.includes(k)); return present.length ? `<section class="ad-group"><div class="ad-group-head"><h3>${labels[i]}</h3></div><div class="gl pad" style="padding-top:6px;padding-bottom:6px">${present.map(render).join('')}</div></section>` : ''; }).join('') + keys.filter(k => !groups.flat().includes(k)).map(render).join('');
     },
@@ -273,7 +307,7 @@ const Admin = (() => {
     const bad = problem(); if (bad) return toast(bad); const c = changed(); if (!c.length) return;
     A.pub = null;
     openSheet(() => saveLabel(), () => {
-      const p = A && A.pub; if (!p) return `<p class="soft">${demo() ? aw('Save these changes only on this phone? Nothing will be sent to users.', 'Ye changes sirf is phone par save karein? Users ko kuch nahi jayega.') : t('ad_pub_q')}</p><ul style="margin:10px 0;padding-left:20px">${c.map(k => `<li>${t(PARTS.find(x => x[0] === k)[2])}</li>`).join('')}</ul>${A.apk ? note('app', '', A.apkKey === 'betaUpdate' ? updateWords('APK audience: Beta testers only.', 'APK sirf Beta testers ko milegi.') : updateWords('APK audience: Stable users and eligible Beta users.', 'APK Stable aur munasib Beta users ko milegi.')) + releaseChecklist() : ''}<div class="btns">${btn(demo() ? saveLabel() : t('ad_pub_go'), 'adGo', { cls: 'main', icon: demo() ? 'ok' : 'publish', off: !!A.apk && !releaseReady() })}</div>`;
+      const p = A && A.pub; if (!p) return `<p class="soft">${demo() ? aw('Save these changes only on this phone? Nothing will be sent to users.', 'Ye changes sirf is phone par save karein? Users ko kuch nahi jayega.') : t('ad_pub_q')}</p><ul style="margin:10px 0;padding-left:20px">${c.map(k => `<li>${t(PARTS.find(x => x[0] === k)[2])}</li>`).join('')}</ul>${rolloutPending() ? note('notice','',demo() ? aw('Local demonstration only.','Sirf local demo.') : aw('The selected design and dashboard will apply ONCE to existing users. They can customize afterwards.','Selected design aur dashboard purane users par EK BAAR apply hoga. Phir user khud badal sakta hai.')) : ''}${A.apk ? note('app', '', A.apkKey === 'betaUpdate' ? updateWords('APK audience: Beta testers only.', 'APK sirf Beta testers ko milegi.') : updateWords('APK audience: Stable users and eligible Beta users.', 'APK Stable aur munasib Beta users ko milegi.')) + releaseChecklist() : ''}<div class="btns">${btn(demo() ? saveLabel() : t('ad_pub_go'), 'adGo', { cls: 'main', icon: demo() ? 'ok' : 'publish', off: !!A.apk && !releaseReady() })}</div>`;
       const steps = demo() ? ['save'] : (p.apk ? ['apk'] : []).concat(['save', 'wait']), now = steps.indexOf(p.step);
       return `<div class="prog">${steps.map((s, i) => { const done = p.end || i < now, on = !p.end && i === now; return `<div class="${done ? 'ok' : on ? 'now' : 'todo'}">${icon(done ? 'ok' : on ? 'update' : 'ring').replace('"i"', on ? '"i spin"' : '"i"')}<span>${demo() ? aw('Saving on this phone','Is phone par save ho raha hai') : t('pb_' + s)}</span></div>`; }).join('')}</div>${p.end ? `<p style="margin-top:14px;font-weight:640">${demo() ? aw('Saved on this phone. Nothing was published.', 'Is phone par save ho gaya. Kuch publish nahi hua.') : t(p.live ? 'pb_live' : 'pb_slow')}</p><div class="btns">${btn(t('done'), 'closeSheet', { cls: 'main' })}</div>` : ''}`;
     }, { adminPublish: true });
@@ -284,6 +318,7 @@ const Admin = (() => {
     const bad = problem(); if (bad) return toast(bad);
     if (!demo() && A.apk && !releaseReady()) return toast(aw('Verify the selected signed APK before publishing.', 'Publish se pehle selected signed APK verify karein.'));
     const owner = A, local = demo(), request = { data: copy(A.draft), apk: local ? '' : A.apk || '', apkTrack: !local && A.apkKey === 'betaUpdate' ? 'beta' : 'stable', message: local ? 'Local demo changes' : 'V60 Toolkit: ' + c.join(', ') };
+    if (typeof normalizeAppearance === 'function' && request.data.look) request.data.look.appearance = normalizeAppearance(request.data.look.appearance);
     if (request.apk) { const r=A.release.report; request.releasePin={ code:r.code,version:r.version,size:r.size,track:r.track,sha256:r.sha256,revision:r.revision }; }
     // Demo must never stage or alter real release metadata, even if an old draft was retained.
     if (local) { request.data.update = copy(A.base.update); request.data.betaUpdate = copy(A.base.betaUpdate); }
@@ -325,11 +360,34 @@ const Admin = (() => {
     async adLock() { if (!A || A.busy || publishing()) return; keep(); await flushDraft(); if (!demo()) await call('adminLock').catch(oops); close(); }, adForgot() { if (demo()) return; confirmSheet(() => t('ad_reset'), () => t('ad_forgot_q'), () => hold(t('ad_reset'), 'adReset', { cls: 'red' })); },
     async adReset() { if (demo()) return; try { closeSheet(); A.st = await call('adminForget'); A.view = 'steps'; A.step = 1; A.form.repo = A.st.home; A.draft = null; show(1); } catch (e) { oops(e); } }, adNewToken() { if (demo()) return; A.view = 'steps'; A.step = 1; A.form.repo = A.st.repo || A.st.home; show(1); },
     adPassword: guard(async () => { if (!samePass()) return; await call('adminPassword', { old: A.form.old, password: A.form.pass }); A.form.pass = A.form.pass2 = A.form.old = ''; toast(t('sc_done')); }),
+    adLookDefaults() {
+      if (!A || !A.draft || A.busy || publishing() || A.view !== 'look') return;
+      Object.assign(A.draft.look,{format:2,design:'command',light:'commandlight',mode:'dark',dash:'commanddeck'});
+      syncQueuedLook(); keep(); draw();
+    },
+    adRolloutAsk() {
+      if (!A || !A.draft || A.busy || publishing() || A.view !== 'look') return;
+      A.rolloutConfirm = true;
+      confirmSheet(()=>aw('Apply once to all users','Sab users ko ek baar apply karein'),()=>demo() ? aw('Queue local demo settings only?','Sirf local demo settings queue karein?') : aw('Queue the current design, mode and dashboard to apply to existing users once after you publish? Users may customize after that.','Current design, mode aur dashboard ko publish ke baad sab users par ek baar apply karein? Baad mein user khud change kar sakta hai.'),()=>btn(aw('Queue rollout','Rollout queue karein'),'adRolloutStage',{cls:'main',icon:'ok'})+btn(t('cancel'),'closeSheet'));
+    },
+    adRolloutStage() {
+      if (!A || !A.draft || A.busy || publishing() || A.view !== 'look' || !A.rolloutConfirm) return;
+      A.rolloutConfirm = false; closeSheet();
+      A.draft.look.format = 2; A.draft.look.rollout = lookSnapshot(); keep(); draw();
+    },
+    adRolloutCancel() {
+      if (!A || !A.draft || A.busy || publishing() || A.view !== 'look' || !rolloutPending()) return;
+      A.draft.look.rollout = copy(A.base.look.rollout || null); keep(); draw();
+    },
     adSet(a) {
       if (!A || A.busy || publishing() || typeof a !== 'string') return;
       const i = a.indexOf('='); if (i <= 0) return;
       const path = a.slice(0,i), v = a.slice(i+1), match = path.match(/^places\.([a-z]+)$/);
-      if (match && placeKeys.includes(match[1])) {
+      if (path.startsWith('look.')) {
+        const k=path.slice(5), valid=k==='design' ? DESIGNS.some(x=>x[0]===v)&&!LIGHT.includes(v) : k==='light' ? LIGHT.includes(v) : k==='dash' ? DASHES.includes(v) : k==='mode' ? ['dark','light','auto'].includes(v) : false;
+        if (!valid || A.view!=='look') return;
+        A.draft.look[k]=v; A.draft.look.format=2; syncQueuedLook();
+      } else if (match && placeKeys.includes(match[1])) {
         const k = match[1];
         if (v && !isLink(v)) return toast(t('v_url', { u: h(v) }));
         A.draft.places[k] = v; delete A.draft.placeStash[k];
@@ -383,5 +441,16 @@ const Admin = (() => {
     adClearUpdate(k) { if(demo() || !A || publishing() || !A.clearUpdate || A.clearUpdate.k!==k || A.clearUpdate.value!==A.draft[k]) return; A.clearUpdate=null; A.draft[k] = null; if(staged(k)){A.apk=null;A.apkKey=null;A.release=null;} closeSheet(); keep(); draw(); }, adDiscard() { confirmSheet(() => t('ad_discard'), () => t('ad_discard_q'), () => hold(t('ad_discard'), 'adThrow', { cls: 'red' })); }, adThrow() { A.draft = copy(A.base); A.apk = null; A.apkKey = null; A.release = null; keep(); closeSheet(); draw(); },
     adPreview() { if (!A || A.busy || publishing()) return; A.lookBeforePreview = { ...S.look }; S.preview = { ...merge(A.draft), rev: A.rev, time: A.time }; applyOwnerLook(S.preview.look); el().hidden = true; S.page = 'about'; window.draw(); go('home'); }, adPublish: askPublish, adGo: publish
   });
-  return { open, back, draw, publishing, known: () => demo() || S.env.set.admin === '1', shown: () => !!A && !el().hidden, reopen() { if (A) { restorePreviewLook(); window.draw(); show(-1); } }, step(s) { if (A && A.pub) { A.pub.step = s; drawSheet(); } }, type(x) { if (!A || publishing()) return; put(x.dataset.b, x.value); if (!x.dataset.b.startsWith('form.')) { keep(); updatePublishButton(); } } };
+  return { open, back, draw, publishing, known: () => demo() || S.env.set.admin === '1', shown: () => !!A && !el().hidden, reopen() { if (A) { restorePreviewLook(); window.draw(); show(-1); } }, step(s) { if (A && A.pub) { A.pub.step = s; drawSheet(); } }, type(x) {
+    if (!A || publishing() || !x || !x.dataset || typeof x.dataset.b !== 'string') return;
+    const p=x.dataset.b; let v=x.value;
+    if (p.startsWith('look.appearance.')) {
+      const keys=p.split('.'), k=keys[2], id=keys[3];
+      const len=keys.length===4 && ['title','subtitle','badge'].includes(k) && ['en','ur'].includes(id) ? {title:52,subtitle:110,badge:28}[k] : keys.length===4&&k==='themeNames'&&DESIGNS.some(x=>x[0]===id) ? 36 : keys.length===4&&k==='dashboardNames'&&DASHES.includes(id) ? 36 : 0;
+      if (!len || A.view !== 'look' || typeof v !== 'string') return;
+      v=v.replace(/[\x00-\x1f\x7f-\x9f]/g,' ').slice(0,len);
+      A.draft.look.format=2;
+    }
+    put(p,v); if (!p.startsWith('form.')) { keep(); updatePublishButton(); }
+  } };
 })();

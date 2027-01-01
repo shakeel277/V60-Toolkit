@@ -12,6 +12,7 @@ public class RadioTests {
     }
 
     static void run(final LocalShell sh) throws Exception {
+        StartupLookTests.run();
         System.out.println("Colours of the designs");
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("data-theme=(\\w+)\\]\\{[^}]*?--bg:([^;]+);").matcher(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/ui/style.css")), "UTF-8"));
         java.util.Set<String> themes = new java.util.HashSet<>();

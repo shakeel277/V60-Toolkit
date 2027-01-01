@@ -19,6 +19,9 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import dev.lgv60.toolkit.core.Fail;
 import dev.lgv60.toolkit.core.Tint;
+import dev.lgv60.toolkit.core.StartupLook;
+import dev.lgv60.toolkit.core.Io;
+import android.graphics.drawable.ColorDrawable;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
@@ -33,6 +36,9 @@ public class MainActivity extends Activity implements Engine.Ui {
     private final ExecutorService calls = Executors.newCachedThreadPool();
     private WebView web;
     private Engine engine;
+    private StartupLook launchLook;
+    private boolean barsSet, lastBarLight;
+    private int lastBarColor;
     private String pickId;
     private boolean asleep;
     private boolean asked;
@@ -42,8 +48,10 @@ public class MainActivity extends Activity implements Engine.Ui {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         engine = Engine.get(this);
+        android.content.SharedPreferences p = getSharedPreferences("app", 0);
+        launchLook = StartupLook.prepaint(p.getString("ui_look", "{}"), "1".equals(p.getString("ui_uiDesign57", "")), (getResources().getConfiguration().uiMode & 48) == 32);
         web = new WebView(this);
-        web.setBackgroundColor(0xff0f1d33);
+        applyBars(launchLook.color, launchLook.light);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -105,6 +113,16 @@ public class MainActivity extends Activity implements Engine.Ui {
 
     private static String safe(String json) { return json.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"); }
 
+    private void applyBars(int color, boolean light) {
+        if (barsSet && lastBarColor == color && lastBarLight == light) return;
+        barsSet = true; lastBarColor = color; lastBarLight = light;
+        getWindow().setBackgroundDrawable(new ColorDrawable(color));
+        getWindow().setStatusBarColor(color);
+        getWindow().setNavigationBarColor(color);
+        web.setBackgroundColor(color);
+        getWindow().getDecorView().setSystemUiVisibility(light ? 0x2000 | 0x10 : 0);
+    }
+
     private final class Client extends WebViewClient {
         @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
             Uri u = r.getUrl();
@@ -118,7 +136,15 @@ public class MainActivity extends Activity implements Engine.Ui {
                 try {
                     String p = u.getPath();
                     String t = p.endsWith(".png") ? "image/png" : p.endsWith(".html") ? "text/html" : p.endsWith(".js") ? "text/javascript" : p.endsWith(".css") ? "text/css" : p.endsWith(".woff2") ? "font/woff2" : p.endsWith(".svg") ? "image/svg+xml" : "application/octet-stream";
-                    WebResourceResponse a = new WebResourceResponse(t, "utf-8", getAssets().open("ui" + p));
+                    java.io.InputStream asset = getAssets().open("ui" + p);
+                    if ("/index.html".equals(p) && launchLook != null) {
+                        // Only a fixed, allowlisted theme ID is inserted; the same local page is served.
+                        String html;
+                        try { html = new String(Io.readAll(asset), "UTF-8"); } finally { asset.close(); }
+                        html = html.replace("data-theme=\"command\"", "data-theme=\"" + launchLook.theme + "\"");
+                        asset = new ByteArrayInputStream(html.getBytes("UTF-8"));
+                    }
+                    WebResourceResponse a = new WebResourceResponse(t, "utf-8", asset);
                     // After an app update the new files must be used at once.
                     a.setResponseHeaders(java.util.Collections.singletonMap("Cache-Control", "no-store"));
                     return a;
@@ -288,11 +314,7 @@ public class MainActivity extends Activity implements Engine.Ui {
         @JavascriptInterface public void bars(final String color, final boolean light) {
             runOnUiThread(new Runnable() {
                 @Override public void run() {
-                    int c = Tint.parse(color, 0xff0f1d33);
-                    getWindow().setStatusBarColor(c);
-                    getWindow().setNavigationBarColor(c);
-                    web.setBackgroundColor(c);
-                    getWindow().getDecorView().setSystemUiVisibility(light ? 0x2000 | 0x10 : 0);
+                    applyBars(Tint.parse(color, 0xff09131e), light);
                 }
             });
         }

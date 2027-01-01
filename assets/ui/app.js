@@ -3,7 +3,7 @@ const MAIN = ['abl_a', 'abl_b', 'ftm', 'op_a', 'op_b', 'modem_a', 'modem_b', 'si
 const NET = ['ALIGN_TO_128K_2', 'modemst1', 'modemst2', 'fsg', 'fsc', 'mdm1m9kefs1', 'mdm1m9kefs2', 'mdm1m9kefs3', 'last_parti'];
 const ALL18 = MAIN.concat(NET), PAGE_LIST = ['home', 'backup', 'apps', 'flash', 'restart', 'about'];
 const $ = id => document.getElementById(id), root = document.documentElement;
-const S = { page: 'home', lang: 'en', look: { design: 'command', light: 'commandlight', mode: 'dark', warm: false, dash: 'commanddeck', motion: true, glass: true, drift: true, touch: true, count: true }, env: null, parts: {}, history: null, sel: null, name: '', zip: false, flashTab: 'here', restartTab: 'here', usb: null, connecting: false, allow: false, cloud: null, online: null, preview: null, spot: '', update: '', hidden: '', backupTab: 'parts', apps: null, appsBusy: false, appErr: null, appSel: new Set(), appQ: '', appAll: false, appNew: false, appBig: false, appSame: true, did: null, appFiles: null, data: null, lock: false, auto: null, pf: null, net: null };
+const S = { page: 'home', lang: 'en', look: { design: 'command', light: 'commandlight', mode: 'dark', warm: false, dash: 'commanddeck', layoutGeneration: 0, ownerRolloutRev: 0, ownerDefaultsPending: false, motion: true, glass: true, drift: true, touch: true, count: true }, env: null, parts: {}, history: null, sel: null, name: '', zip: false, flashTab: 'here', restartTab: 'here', usb: null, connecting: false, allow: false, cloud: null, online: null, preview: null, spot: '', update: '', hidden: '', backupTab: 'parts', apps: null, appsBusy: false, appErr: null, appSel: new Set(), appQ: '', appAll: false, appNew: false, appBig: false, appSame: true, did: null, appFiles: null, data: null, lock: false, auto: null, pf: null, net: null };
 let sheet = null, W = null, pending = {}, nextId = 1, toastTimer, waiting = null;
 
 // ---- words ----
@@ -75,11 +75,54 @@ async function readUsb(fresh) {
 
 // ---- published data ----
 /** Defaults, with every part the owner has published in their place. */
-function merge(d) { const o = {}; for (const k in DEFAULTS) o[k] = d && d[k] !== undefined && d[k] !== null ? (['switches', 'owner', 'look', 'notice', 'places', 'placeStash'].includes(k) ? { ...DEFAULTS[k], ...d[k] } : d[k]) : DEFAULTS[k]; if (d && d.look && !Object.prototype.hasOwnProperty.call(d.look, 'mode') && isLight(d.look.design)) { o.look.light = d.look.design; o.look.design = DEFAULTS.look.design; o.look.mode = 'light'; } o.rev = d ? d.rev || 0 : 0; o.time = d ? d.time || 0 : 0; return o; }
+// Normalize public appearance independently of each person's preferences.
+function lookFields(raw) {
+  const x = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  let design = DESIGNS.some(v => v[0] === x.design) && !LIGHT.includes(x.design) ? x.design : 'command';
+  let light = LIGHT.includes(x.light) ? x.light : LIGHT.includes(x.design) ? x.design : 'commandlight';
+  let mode = ['dark','light','auto'].includes(x.mode) ? x.mode : LIGHT.includes(x.design) ? 'light' : 'dark';
+  const dash = DASHES.includes(x.dash) ? x.dash : 'commanddeck';
+  return {design,light,mode,dash};
+}
+function validLookRollout(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x) || !Number.isSafeInteger(x.rev) || x.rev < 1) return null;
+  const f = lookFields(x);
+  if (f.design !== x.design || f.light !== x.light || f.mode !== x.mode || f.dash !== x.dash) return null;
+  return {rev:x.rev,...f};
+}
+// Names are presentation only: immutable IDs continue to drive navigation, styling and safety.
+function cleanAppearanceText(value, limit) {
+  return typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim().slice(0,limit) : '';
+}
+function normalizeAppearance(raw) {
+  const x = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const pair=(v,n)=>({en:cleanAppearanceText(v && v.en,n),ur:cleanAppearanceText(v && v.ur,n)});
+  const names=(v,ids)=>{const out={};for(const id of ids)out[id]=cleanAppearanceText(v && Object.prototype.hasOwnProperty.call(v,id) ? v[id] : '',36);return out;};
+  return {title:pair(x.title,52),subtitle:pair(x.subtitle,110),badge:pair(x.badge,28),themeNames:names(x.themeNames,DESIGNS.map(v=>v[0])),dashboardNames:names(x.dashboardNames,DASHES)};
+}
+function ownerAppearance() { return D().look.appearance || normalizeAppearance(null); }
+function designName(id, appearance=ownerAppearance()) { const x=DESIGNS.find(v=>v[0]===id); return cleanAppearanceText(appearance && appearance.themeNames && appearance.themeNames[id],36) || (x ? x[1] : t('unknown')); }
+function dashboardName(id, appearance=ownerAppearance()) { return cleanAppearanceText(appearance && appearance.dashboardNames && appearance.dashboardNames[id],36) || (DASHES.includes(id) ? t('d_'+id) : t('unknown')); }
+function homeText(key, fallback='') {
+  const a=ownerAppearance();
+  return D().switches.homeHeaderText !== false && a[key] ? two(a[key]) || fallback : fallback;
+}
+const homeCardEnabled = key => D().switches[key] !== false;
+function normalizeOwnerLook(raw) {
+  const x = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const old = x.format !== 2 && x.design === 'classy' && x.dash === 'duo' && !validLookRollout(x.rollout);
+  return {format:2,...lookFields(old ? null : x),rollout:validLookRollout(x.rollout),appearance:normalizeAppearance(x.appearance)};
+}
+function merge(d) {
+  const o = {};
+  for (const k in DEFAULTS) o[k] = d && d[k] !== undefined && d[k] !== null ? (['switches','owner','notice','places','placeStash'].includes(k) ? {...DEFAULTS[k],...d[k]} : d[k]) : DEFAULTS[k];
+  o.look = normalizeOwnerLook(d && d.look); o.rev = d ? d.rev || 0 : 0; o.time = d ? d.time || 0 : 0;
+  return o;
+}
 const D = () => S.preview || S.cloud || (S.cloud = merge(null));
 const shown = l => (l || []).filter(x => x.on !== false);
 const visiblePages = () => PAGE_LIST.filter(p => p !== 'apps' || D().switches.apps !== false);
-async function readCloud(fresh) { try { const r = await call('cloud', { fresh }); S.cloud = merge(r.data); if (S.env && !S.env.set.look) { startLook(); mood(); } draw(); offerUpdate(); } catch (e) { if (e.code !== 'E_OFFLINE') oops(e); } }
+async function readCloud(fresh) { try { const r = await call('cloud', { fresh }); const incoming = merge(r.data); if (S.cloud && incoming.rev < S.cloud.rev) return; S.cloud = incoming; draw(); offerUpdate(); } catch (e) { if (e.code !== 'E_OFFLINE') oops(e); } }
 async function readOnline() { if (!D().switches.online) return; try { S.online = await call('online', { count: S.look.count }); if (['home', 'about'].includes(S.page)) draw(); } catch (e) { /* no internet: the number stays hidden */ } }
 const newer = () => updateCandidate(D(), S.env && S.env.set, S.env && S.env.code);
 
@@ -188,7 +231,7 @@ const PAGES = {
       ${d.switches.online && on ? `<div class="gl three num about-community-count">${[['on_now',on.now],['on_today',on.today],['on_all',on.all]].map(x=>`<div><b>${count(x[1])}</b><span>${t(x[0])}</span></div>`).join('')}</div>` : ''}
       ${section('update',t('up_section'),ab('Update channel and installed app version','Update channel aur installed app version'))}
       <section class="gl about-update"><div class="about-update-head"><div><span>${ab('Installed version','Installed version')}</span><b class="num">${appVersion}</b></div>${up ? `<span class="about-status ready">${ab('Update available','Update tayar hai')}</span>` : S.update === 'same' ? `<span class="about-status">${ab('Up to date','Latest version')}</span>` : ''}</div>
-        ${up ? updateStrip(up) : ''}${rows((up ? '' : row('update',t('check_update'),S.update === 'busy' ? t('checking') : S.update === 'same' ? t('up_none') : t('version',{v:appVersion}),'checkUpdate')) + updateChannelRow() + row('look',t('look'),h(look ? look[1] : t('unknown')),'lookSheet') + row('permission',t('perms'),t('perms_s'),'perms'))}
+        ${up ? updateStrip(up) : ''}${rows((up ? '' : row('update',t('check_update'),S.update === 'busy' ? t('checking') : S.update === 'same' ? t('up_none') : t('version',{v:appVersion}),'checkUpdate')) + updateChannelRow() + row('look',t('look'),h(look ? designName(look[0]) : t('unknown')),'lookSheet') + row('permission',t('perms'),t('perms_s'),'perms'))}
       </section>
       ${linkRecords.length ? section('users',ab('Community & contact','Community aur rabta'),ab('Connect with the owner and other users','Owner aur dusre users se rabta karein')) + `<div class="links about-links">${linkRecords.map(l=>`<button class="gl about-link" data-do="open" data-arg="${h(l.url)}"><span class="orb">${icon(LINK_ICONS.includes(l.icon) ? l.icon : 'link')}</span><span class="about-link-title">${h(two(l.title) || l.url)}</span>${icon('next')}</button>`).join('')}</div>` : ''}
       ${resources.length ? section('library',ab('Resources & guides','Resources aur guides'),ab('Explore the published catalog, guides and tools','Publish hui ROM list, guides aur tools dekhein')) + rows(resources.map(([ic,title,sub,act,arg])=>row(ic,title,sub,act,{arg})).join('')) : ''}
@@ -208,7 +251,7 @@ const permLine = () => { const e = S.env, l = [canRead() ? t('a_root') : e.mode 
 const needRoot = () => note('lock', t('need_root_t'), S.env.mode === 'shizuku_adb' ? t('need_root_sh') : t('need_root'), `<div class="btns">${btn(t('allow_root'), 'root', { cls: 'slim main' })}${D().switches.pc ? btn(t('pc_tool'), 'goPc', { cls: 'slim' }) : ''}</div>`);
 const own = b => b.kind === 'backup' || b.kind === 'auto';
 function savedNames() { const s = new Set(); for (const b of S.history || []) if (b.mine !== false && own(b)) for (const p of b.parts) s.add(p.name); return s; }
-function isMissing(n) { const p = S.parts.here; return p ? p.main.concat(p.net).some(x => x.missing && x.name === n) : false; }
+function isMissing(n) { const p = S.parts.here; return !!p && (Array.isArray(p.main) ? p.main : []).concat(Array.isArray(p.net) ? p.net : []).some(x => x && x.missing && x.name === n); }
 
 function flashPc() {
   const c = [['c_side', 'adb reboot sideload'], ['c_send', 'adb sideload rom.zip'], ['c_fast', 'adb reboot bootloader'], ['c_boot', 'fastboot flash boot_' + ((S.parts.here && S.parts.here.slot || '_a').replace('_', '')) + ' boot.img']];
@@ -250,8 +293,8 @@ function confirmSheet(title, text, button) { openSheet(() => title(), () => `<di
 
 function lookSheet() {
   const L = S.look, sw = (k, ic, name) => toggle(L[k], ic, t('sw_' + name), t('sw_' + name + '_s'), 'lookToggle', k);
-  openSheet(() => t('look'), () => `<p class="sub" style="margin-top:4px">${t('language')}</p><div class="chips">${[['en', 'English'], ['ur', 'Roman Urdu']].map(x => `<button class="chip" data-do="langTo" data-arg="${x[0]}" aria-pressed="${S.lang === x[0]}">${icon('language')}${x[1]}</button>`).join('')}</div><p class="sub">${t('md_t')}</p><div class="chips">${[['light', 'day'], ['dark', 'night'], ['auto', 'daynight']].map(x => `<button class="chip" data-do="mode" data-arg="${x[0]}" aria-pressed="${L.mode === x[0]}">${icon(x[1])}${t('md_' + x[0])}</button>`).join('')}</div><div style="margin-top:8px">${sw('warm', 'nightlight', 'warm')}</div><p class="sub" style="margin-top:10px">${t('designs')}</p><div class="designs">${DESIGNS.map(x => `<button class="demo" data-theme="${x[0]}" data-do="design" data-arg="${x[0]}" aria-pressed="${theme() === x[0]}"><i></i><span>${x[1]}</span>${icon('check')}</button>`).join('')}</div>
-    <p class="sub">${t('dash')}</p><div class="chips">${DASHES.map(x => `<button class="chip" data-do="dash" data-arg="${x}" aria-pressed="${L.dash === x}">${icon(x)}${t('d_' + x)}</button>`).join('')}</div>
+  openSheet(() => t('look'), () => `<p class="sub" style="margin-top:4px">${t('language')}</p><div class="chips">${[['en', 'English'], ['ur', 'Roman Urdu']].map(x => `<button class="chip" data-do="langTo" data-arg="${x[0]}" aria-pressed="${S.lang === x[0]}">${icon('language')}${x[1]}</button>`).join('')}</div><p class="sub">${t('md_t')}</p><div class="chips">${[['light', 'day'], ['dark', 'night'], ['auto', 'daynight']].map(x => `<button class="chip" data-do="mode" data-arg="${x[0]}" aria-pressed="${L.mode === x[0]}">${icon(x[1])}${t('md_' + x[0])}</button>`).join('')}</div><div style="margin-top:8px">${sw('warm', 'nightlight', 'warm')}</div><p class="sub" style="margin-top:10px">${t('designs')}</p><div class="designs">${DESIGNS.map(x => `<button class="demo" data-theme="${x[0]}" data-do="design" data-arg="${x[0]}" aria-pressed="${theme() === x[0]}"><i></i><span>${h(designName(x[0]))}</span>${icon('check')}</button>`).join('')}</div>
+    <p class="sub">${t('dash')}</p><div class="chips">${DASHES.map(x => `<button class="chip" data-do="dash" data-arg="${x}" aria-pressed="${L.dash === x}">${icon(x)}${h(dashboardName(x))}</button>`).join('')}</div>
     <div style="margin-top:14px">${sw('motion', 'motion', 'motion')}${sw('glass', 'glass', 'glass')}${sw('drift', 'waves', 'drift')}${sw('touch', 'touch', 'touch')}${D().switches.online ? sw('count', 'users', 'count') : ''}${toggle(S.auto && S.auto.news, 'notice', t('nw_t'), t('nw_s'), 'newsToggle')}${row('widget', t('wd_t'), t('wd_s'), 'widget')}${typeof setupModeButton === 'function' ? setupModeButton() : ''}${typeof premiumEntryRows === 'function' ? premiumEntryRows(['personalizationStudio','smartProfiles']) : ''}</div>`);
 }
 
@@ -332,7 +375,7 @@ function onJob(d) {
 function onDone(r) { if (!W) return; S.appFiles = null; if (/^apps?Restore$/.test(W.kind)) S.apps = null; if (W.kind === 'inspect' && r.ok) return inspected(W.result); if (W.term) termDone(r); W.end = r; W.fresh = true; drawWork(); tick(); $('work').scrollTop = 0; if (S.env.storage) call('history').then(x => { S.history = x; draw(); }).catch(oops); }
 /** Looks once more at the apps when this app comes back to the front: one may have been installed or removed. */
 async function newApps() { if (!S.apps || W || S.appsBusy || S.page !== 'apps') return; try { const key = l => l.map(a => a.pkg + a.code).sort().join(); if (key(await call('apps')) !== key(S.apps)) readApps(); } catch (e) { /* the list stays as it was */ } }
-function closeWork() { const back = W && W.term; W = null; $('work').hidden = true; $('work').innerHTML = ''; S.name = ''; mood(); call('forget').catch(oops); enter(1); draw(); if (back) terminal(); else if (['flash', 'restart'].includes(S.page)) readUsb(); }
+function closeWork() { const back = W && W.term; W = null; $('work').hidden = true; $('work').innerHTML = ''; S.name = ''; mood(); call('forget').catch(oops); draw(); if (back) terminal(); else if (['flash', 'restart'].includes(S.page)) readUsb(); }
 const pct = () => W.bytes && W.bytes.total ? Math.min(1, W.bytes.all / W.bytes.total) : ['verify', 'appsRestore'].includes(W.kind) && W.at ? W.at[0] / W.at[1] : null;
 /** Time, speed and what is left, from the last few seconds. */
 function workStats() {
@@ -390,16 +433,21 @@ function mood() {
   let bg = getComputedStyle(root).getPropertyValue('--bg').trim(); if (L.warm) bg = '#' + [255, 154, 61].map((w, i) => Math.round(parseInt(bg.slice(1 + i * 2, 3 + i * 2), 16) * (.58 + .42 * w / 255)).toString(16).padStart(2, '0')).join('');
   Native.bars(bg, isLight(theme()));
 }
-function saveLook() { set('look', JSON.stringify(S.look)); mood(); }
-// Published 5.6 defaults are migrated to the new visual system, while deliberate
-// alternative themes and dashboard choices remain selectable.
-function startLook() {
-  const look = D().look || {}, legacy = look.design === 'classy' && look.dash === 'duo';
-  useDesign(!legacy && DESIGNS.some(x => x[0] === look.design) ? look.design : 'command');
-  if (!legacy && isLight(look.light) && !isLight(look.design)) S.look.light = look.light;
-  if (['dark', 'light', 'auto'].includes(look.mode)) S.look.mode = look.mode;
-  S.look.dash = !legacy && DASHES.includes(look.dash) ? look.dash : 'commanddeck';
+// Serialize look writes so a quick personal change always wins over the rollout write.
+let lookWriteChain = Promise.resolve();
+function persistLook() {
+  const value = JSON.stringify(S.look);
+  if (S.env && S.env.set) S.env.set.look = value;
+  lookWriteChain = lookWriteChain.then(() => call('set',{key:'look',value})).catch(oops);
 }
+function saveLook(byUser = true) { if (byUser) S.look.ownerDefaultsPending = false; persistLook(); mood(); }
+// One-time migration to the owner's current defaults. A rollout applies
+// its immutable snapshot once, not every time the app fetches public data.
+const LOOK_GENERATION = 1;
+function resetHomeTarget() { if (typeof resetWorkspaceTarget === 'function') resetWorkspaceTarget(); }
+function assignOwnerLayout(fields) { Object.assign(S.look, lookFields(fields)); resetHomeTarget(); }
+function rolloutFor(data) { const r = validLookRollout(data && data.look && data.look.rollout); return r && Number.isSafeInteger(data.rev) && r.rev <= data.rev ? r : null; }
+function startLook() { assignOwnerLayout(normalizeOwnerLook(D().look)); }
 function restoreLookSettings(settings) {
   const l = S.look;
   let saved = null;
@@ -407,28 +455,46 @@ function restoreLookSettings(settings) {
   const usable = saved && typeof saved === 'object' && !Array.isArray(saved);
   if (usable) {
     for (const k in l) if (typeof saved[k] === typeof l[k]) l[k] = saved[k];
-    if (!DESIGNS.some(x => x[0] === l.design)) l.design = 'command';
-    if (isLight(l.design)) { l.light = l.design; l.design = 'command'; if (!saved.mode) l.mode = 'light'; }
-    if (!isLight(l.light)) l.light = 'commandlight';
-    if (!['dark','light','auto'].includes(l.mode)) l.mode = 'dark';
-    if (!DASHES.includes(l.dash)) l.dash = 'commanddeck';
-    if (settings.uiDesign57 !== '1' && settings.dash52 !== '1') l.dash = 'duo';
-    if (settings.uiDesign57 !== '1' && l.design === 'classy' && l.light === 'pearl' && l.dash === 'duo') {
-      l.design = 'command'; l.light = 'commandlight'; l.dash = 'commanddeck';
-    } else if (settings.uiDesign57 !== '1' && l.design === 'command' && l.light === 'pearl') {
-      l.light = 'commandlight';
-    }
-  } else {
+    if (!Number.isSafeInteger(l.layoutGeneration) || l.layoutGeneration < 0) l.layoutGeneration = 0;
+    if (!Number.isSafeInteger(l.ownerRolloutRev) || l.ownerRolloutRev < 0) l.ownerRolloutRev = 0;
+    Object.assign(l, lookFields(l));
+    if (LIGHT.includes(saved.design)) { l.light = saved.design; l.design = 'command'; if (!saved.mode) l.mode = 'light'; }
+  }
+  const owner = D(), r = rolloutFor(owner);
+  if (!usable) {
     startLook();
     if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion:reduce)').matches) l.motion = false;
+    // New installations get current defaults, not a historical rollout snapshot.
+    if (r) l.ownerRolloutRev = r.rev;
+    l.ownerDefaultsPending = !(Number.isSafeInteger(owner.rev) && owner.rev > 0);
+  } else if (l.layoutGeneration < LOOK_GENERATION) {
+    const mode = l.mode;
+    startLook();
+    // Retain day/night preference unless an explicit rollout selected a mode.
+    l.mode = mode;
   }
-  if (settings.uiDesign57 !== '1' || !usable || JSON.stringify(saved) !== JSON.stringify(l)) { set('uiDesign57', '1'); set('dash52','1'); set('look', JSON.stringify(l)); }
+  if (usable && l.ownerDefaultsPending && Number.isSafeInteger(owner.rev) && owner.rev > 0) { startLook(); l.ownerDefaultsPending = false; if (r) l.ownerRolloutRev = Math.max(l.ownerRolloutRev,r.rev); }
+  else if (usable && r && r.rev > l.ownerRolloutRev) { assignOwnerLayout(r); l.ownerRolloutRev = r.rev; l.ownerDefaultsPending = false; }
+  l.layoutGeneration = LOOK_GENERATION;
+  if (settings.uiDesign57 !== '1') { set('uiDesign57','1'); set('dash52','1'); }
+  if (!usable || JSON.stringify(saved) !== JSON.stringify(l)) persistLook();
 }
-let entering;
-function enter(dir) { const p = $('page'); p.style.setProperty('--dir', dir); p.classList.remove('enter'); p.offsetWidth; p.classList.add('enter'); clearTimeout(entering); entering = setTimeout(() => p.classList.remove('enter'), 1300); countUp(); }
-function countUp() { if (!S.look.motion || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion:reduce)').matches)) return; requestAnimationFrame(() => document.querySelectorAll('[data-up]').forEach(e => { const to = +e.dataset.up, t0 = performance.now(); const f = now => { const k = Math.min(1, (now - t0) / 820); if (!e.isConnected) return; e.textContent = Math.round(to * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(f); }; requestAnimationFrame(f); })); }
+function applyPendingOwnerLook() {
+  if (!S.env || S.look.layoutGeneration !== LOOK_GENERATION || W || sheet || S.preview || (typeof Admin !== 'undefined' && Admin.shown()) || document.hidden) return false;
+  const r = rolloutFor(S.cloud);
+  if (S.look.ownerDefaultsPending && S.cloud && Number.isSafeInteger(S.cloud.rev) && S.cloud.rev > 0) {
+    startLook(); S.look.ownerDefaultsPending = false;
+    if (r) S.look.ownerRolloutRev = Math.max(S.look.ownerRolloutRev,r.rev);
+    saveLook(false); return true;
+  }
+  if (!r || r.rev <= S.look.ownerRolloutRev) return false;
+  assignOwnerLayout(r); S.look.ownerRolloutRev = r.rev; S.look.ownerDefaultsPending = false; saveLook(false); return true;
+}
+// Page content stays fully visible. Async USB/history/online redraws must
+// never restart a fade or reset the displayed backup/battery values.
 function draw() {
   if (!S.env) return;
+  applyPendingOwnerLook();
   if (!visiblePages().includes(S.page)) S.page = 'home';
   root.lang = S.lang === 'ur' ? 'ur-Latn' : 'en';
   const lit = isLight(theme());
@@ -450,12 +516,12 @@ function drawDock() {
   pages.forEach((p, i) => { const b = d.children[i + 1]; b.lastChild.textContent = t(p); p === S.page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
 }
 function go(p) {
-  const pages = visiblePages(), from = pages.indexOf(S.page), to = pages.indexOf(p);
+  const pages = visiblePages(), to = pages.indexOf(p);
   if (to < 0) { if (p === 'apps') toast(t('apps_disabled')); return; }
   S.page = p; S.spot = '';
   draw(); const b = $('dock').children[to + 1];
   if (b && S.look.motion) { b.classList.remove('hop'); b.offsetWidth; b.classList.add('hop'); }
-  if (from !== to) enter(to > from ? 1 : -1); scrollTo(0, 0);
+  scrollTo(0, 0);
   if (p === 'flash' || p === 'restart') readUsb(); if (p === 'about' || p === 'home') readOnline();
   if (p === 'apps') newApps();
 }
@@ -481,7 +547,7 @@ const DO = {
   go, closeSheet, closeWork, toastClose, tab(a) { const [k, v] = a.split(':'); if (k === 'backupTab' && v === 'apps') return go('apps'); S[k] = v; draw(); if (v === 'other') readUsb(); },
   lang() { S.lang = S.lang === 'en' ? 'ur' : 'en'; set('lang', S.lang); draw(); Admin.draw(); }, lookSheet,
   langTo(k) { if (S.lang !== k) DO.lang(); },
-  design(k) { useDesign(k); saveLook(); draw(); }, mode(k) { S.look.mode = k; saveLook(); draw(); }, night() { DO.mode(isLight(theme()) ? 'dark' : 'light'); }, dash(k) { if (!DASHES.includes(k)) return; S.look.dash = k; saveLook(); draw(); }, lookToggle(k) { S.look[k] = !S.look[k]; saveLook(); draw(); if (k === 'count') readOnline(); },
+  design(k) { useDesign(k); saveLook(); draw(); }, mode(k) { S.look.mode = k; saveLook(); draw(); }, night() { DO.mode(isLight(theme()) ? 'dark' : 'light'); }, dash(k) { if (!DASHES.includes(k)) return; S.look.dash = k; resetHomeTarget(); saveLook(); draw(); }, lookToggle(k) { S.look[k] = !S.look[k]; saveLook(); draw(); if (k === 'count') readOnline(); },
   spot(n) { S.spot = S.spot === n ? '' : n; draw(); }, perms: permsSheet, hideNotice() { S.hidden = noticeKey(); set('notice', S.hidden); draw(); },
   quick(k) { if (k === 'apps') return go('apps'); if (k === 'library') return librarySheet(); if (k === 'check') return preflight(); if (k === 'net') return netSheet(); if (k === 'logs') return DO.logsHere(); if (k === 'term') { S.flashTab = 'other'; go('flash'); return terminal(); } S.flashTab = k === 'pc' ? 'pc' : 'other'; go('flash'); if (k === 'edl') readUsb().then(() => { if (modeOf(S.usb) !== 'edl' && S.usb.cable !== 'edl') edlGuide(); }); },
   openPost(i) { textSheet(D().posts[i]); }, openPolicy(i) { textSheet(D().policies[i]); }, licences() { textSheet({ title: t('made_with'), text: 'Shizuku-API (MIT)\nXZ for Java (public domain)\nArchivo (SIL Open Font License)\nLucide (ISC)\nSimple Icons (CC0)' }); },

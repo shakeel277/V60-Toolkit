@@ -26,32 +26,7 @@ jobs:
           umask 077
           f="$(mktemp "$RUNNER_TEMP/v60-check.XXXXXX")"
           trap 'rm -f "$f" "$f.info"' EXIT
-          python3 - "$f" <<'PY'
-          import base64, os, sys
-          from pathlib import Path
-          raw = b''.join(os.environ['KEYSTORE_B64'].encode().split())
-          for _ in range(2):
-              try:
-                  raw = base64.b64decode(raw, validate=True)
-              except Exception:
-                  break
-              if len(raw) >= 500 and (raw[:4] == bytes.fromhex('feedfeed') or raw[:2] == bytes.fromhex('3082')):
-                  Path(sys.argv[1]).write_bytes(raw)
-                  break
-          else:
-              pass
-          if Path(sys.argv[1]).stat().st_size < 500:
-              sys.exit('Keystore secret cannot be decoded to valid JKS or PKCS12 data.')
-          PY
-          if ! keytool -list -v -keystore "$f" -storepass:env KEYSTORE_PASS > "$f.info" 2>/dev/null; then
-            echo "::error::The supplied key cannot be opened with KEYSTORE_PASS."
-            exit 1
-          fi
-          if ! awk '/SHA256:/{gsub(/:/,"",$2); print tolower($2)}' "$f.info" | grep -Fxq '677026d29cd9f87281d5fab727f9b1854632d472df56e59ee8d9e15da1d89d27'; then
-            echo "::error::Configured keystore does not contain the original 5.6 signing certificate. No usable upgrade APK can be created."
-            exit 1
-          fi
-          echo "Original certificate found; final APK must also pass independent verification."
+          python3 tools/check-release-key.py "$f"
       - name: Make shell scripts executable
         run: find . -type f -name '*.sh' -exec chmod +x {} +
       - name: Install tools
@@ -72,21 +47,7 @@ jobs:
           umask 077
           export KEYSTORE="$(mktemp "$RUNNER_TEMP/v60-sign.XXXXXX")"
           trap 'rm -f "$KEYSTORE"' EXIT
-          python3 - "$KEYSTORE" <<'PY'
-          import base64, os, sys
-          from pathlib import Path
-          raw = b''.join(os.environ['KEYSTORE_B64'].encode().split())
-          for _ in range(2):
-              try:
-                  raw = base64.b64decode(raw, validate=True)
-              except Exception:
-                  break
-              if len(raw) >= 500 and (raw[:4] == bytes.fromhex('feedfeed') or raw[:2] == bytes.fromhex('3082')):
-                  Path(sys.argv[1]).write_bytes(raw)
-                  break
-          if Path(sys.argv[1]).stat().st_size < 500:
-              sys.exit('Keystore secret cannot be decoded.')
-          PY
+          python3 tools/check-release-key.py "$KEYSTORE"
           ./build.sh
       - name: Verify original APK upgrade compatibility
         run: python3 tools/verify-update.py V60-Toolkit.apk

@@ -112,20 +112,66 @@
  ],
  "donate": [],
  "update": {
-  "version": "5.6",
-  "code": 15,
-  "size": 924258,
-  "file": "V60-Toolkit-15.apk",
-  "sha256": "aea469ed459087f2779a2c60dcf7af54a0a52afc993701fc378ae6324632b919",
+  "version": "5.7.4",
+  "code": 24,
+  "size": 1114488,
+  "file": "V60-Toolkit-24.apk",
+  "sha256": "808b799918e39267cb5a8f28698ea035e6ff446613bf5ae845dcea9fd6463306",
   "must": false,
   "text": {
-   "en": "",
-   "ur": ""
+   "en": "New Device Lab, Hardware Lab, ROM Lab and Problem Finder; additional themes and two-device dashboard; optional Stable\/Beta update channel. New Command Center UI with matching light mode, reliability fixes, improved About and Admin control center, and upgrade-signing checks. Smart ROM Match, Downloads, personal dashboard, setup guides, snapshots and separate Apps\/Data backup. Root Module Manager, Backup Vault, Update Center, app\/privacy\/storage tools, device monitoring, recovery and personalization. Command Center opens first; owner can apply a dashboard\/theme once to all users, then each user may customize. Screen blinking and workspace navigation fixed. Compact live stats in the overview, quick tools higher up; owner-editable dashboard text, theme\/dashboard names and card visibility.",
+   "ur": "Naya Device Lab, Hardware Lab, ROM Lab aur Problem Finder; naye themes aur do-device dashboard; Stable\/Beta updates ka option. Naya Command Center UI, matching light mode, reliability fixes, naya About aur Admin control center, aur update signing checks. Smart ROM Match, Downloads, personal dashboard, setup guides, snapshots aur alag Apps\/Data backup. Root Module Manager, Backup Vault, Update Center, app\/privacy\/storage tools, device monitoring, recovery aur personalization. Pehli baar Command Center, owner ek baar sab par design laga sakta hai, phir user apni marzi se badal sakta hai. Screen blinking aur workspace navigation fix. Compact stats, quick tools upar, owner dashboard text, names aur card visibility edit kar sakta hai."
   }
  },
  "look": {
-  "design": "classy",
-  "dash": "duo"
+  "format": 2,
+  "design": "command",
+  "light": "commandlight",
+  "mode": "dark",
+  "dash": "commanddeck",
+  "rollout": null,
+  "appearance": {
+   "title": {
+    "en": "",
+    "ur": ""
+   },
+   "subtitle": {
+    "en": "",
+    "ur": ""
+   },
+   "badge": {
+    "en": "",
+    "ur": ""
+   },
+   "themeNames": {
+    "command": "",
+    "commandlight": "",
+    "classy": "",
+    "frost": "",
+    "liquid": "",
+    "aurora": "",
+    "ember": "",
+    "rose": "",
+    "circuit": "",
+    "carbon": "",
+    "pearl": "",
+    "prism": "",
+    "mint": "",
+    "sky": "",
+    "obsidian": "",
+    "matrix": ""
+   },
+   "dashboardNames": {
+    "commanddeck": "",
+    "duo": "",
+    "cockpit": "",
+    "vault": "",
+    "ring": "",
+    "stack": "",
+    "map": "",
+    "workspace": ""
+   }
+  }
  },
  "switches": {
   "apps": true,
@@ -139,9 +185,55 @@
   "edl": true,
   "rom": true,
   "tools": true,
-  "load": true
+  "load": true,
+  "deviceLab": true,
+  "hardwareLab": true,
+  "romLab": true,
+  "problemFinder": true,
+  "betaChannel": true,
+  "smartRom": true,
+  "smartDownloads": true,
+  "snapshotLab": true,
+  "customDashboard": true,
+  "setupWizard": true,
+  "offlineGuides": true,
+  "discoveryMode": true,
+  "moduleManager": true,
+  "updateCenter": true,
+  "backupVault": true,
+  "appManager": true,
+  "privacyDashboard": true,
+  "storageAnalyzer": true,
+  "batteryTimeline": true,
+  "performanceRecorder": true,
+  "audioLab": true,
+  "smartAlerts": true,
+  "smartProfiles": true,
+  "rescueCenter": true,
+  "deviceJournal": true,
+  "firmwareTracker": true,
+  "devicePassport": true,
+  "screenshotStudio": true,
+  "personalizationStudio": true,
+  "communityHub": true,
+  "homeHeaderText": true,
+  "homeStats": true,
+  "homeBattery": true,
+  "homeStorage": true,
+  "homeRam": true,
+  "homeTemperature": true,
+  "homeQuickActions": true,
+  "homeBackupCoverage": true,
+  "homeCableStatus": true,
+  "homeSummary": true,
+  "homeActivity": true,
+  "homeCommunityNews": true,
+  "homeDeviceDetails": true,
+  "homeSmartAlertCard": true
  },
+ "betaUpdate": null,
+ "placeStash": {},
  "v": 1,
- "rev": 3,
- "time": 1798791219743
+ "rev": 4,
+ "time": 1798819853494
 }

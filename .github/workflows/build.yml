@@ -1,5 +1,5 @@
 # Builds and tests the app on every push or manual dispatch. A tag such as v5.6 also makes a GitHub Release with the APK.
-# Signed using the original release keystore provided via repository secrets.
+# Version-tag releases use the original release keystore; other CI builds use a temporary key.
 name: Build
 on:
   push:
@@ -45,43 +45,49 @@ jobs:
 
       - name: Build and Sign APK
         env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          KEYSTORE_B64: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.KEYSTORE_B64 || '' }}
+          KEYSTORE_PASS: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.KEYSTORE_PASS || '' }}
         run: |
-          if [ -z "${KEYSTORE_B64:-}" ] || [ -z "${KEYSTORE_PASS:-}" ]; then
-            echo "::error::Release keystore is not configured! Both KEYSTORE_B64 and KEYSTORE_PASS secrets must be provided in GitHub Repository Secrets."
-            echo "::error::Refusing to generate a throwaway key, as throwaway keys cannot update existing app installations."
-            exit 1
-          fi
+          if [ "$IS_RELEASE" = "true" ]; then
+            if [ -z "${KEYSTORE_B64:-}" ] || [ -z "${KEYSTORE_PASS:-}" ]; then
+              echo "::error::Release keystore is not configured! Both KEYSTORE_B64 and KEYSTORE_PASS secrets must be provided in GitHub Repository Secrets."
+              exit 1
+            fi
 
-          # Decode Base64 robustly (stripping stray whitespace/newlines). Handle single or double base64 encoding.
-          printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d > "$RUNNER_TEMP/release.jks" 2>/dev/null || \
-          printf '%s' "$KEYSTORE_B64" | openssl base64 -d -A > "$RUNNER_TEMP/release.jks"
+            # Decode Base64 robustly (stripping stray whitespace/newlines). Handle single or double base64 encoding.
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d > "$RUNNER_TEMP/release.jks" 2>/dev/null || \
+            printf '%s' "$KEYSTORE_B64" | openssl base64 -d -A > "$RUNNER_TEMP/release.jks"
 
-          SIZE=$(stat -c%s "$RUNNER_TEMP/release.jks" 2>/dev/null || echo 0)
-          echo "Decoded keystore file size (pass 1): $SIZE bytes"
-
-          # If too small or doesn't look like a keystore (JKS magic 0xFEEDFEED or PKCS12), try double-decode
-          if [ "$SIZE" -lt 500 ] || ! (xxd -l 4 "$RUNNER_TEMP/release.jks" 2>/dev/null | grep -qE 'feedfeed|00000000|3082'); then
-            echo "Result doesn't look like a valid keystore; attempting double base64 decode..."
-            printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d | base64 -d > "$RUNNER_TEMP/release.jks" 2>/dev/null || \
-            printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | openssl base64 -d -A | openssl base64 -d -A > "$RUNNER_TEMP/release.jks"
             SIZE=$(stat -c%s "$RUNNER_TEMP/release.jks" 2>/dev/null || echo 0)
-            echo "Decoded keystore file size (pass 2): $SIZE bytes"
+            echo "Decoded keystore file size (pass 1): $SIZE bytes"
+
+            # If too small or doesn't look like a keystore (JKS magic 0xFEEDFEED or PKCS12), try double-decode
+            if [ "$SIZE" -lt 500 ] || ! (xxd -l 4 "$RUNNER_TEMP/release.jks" 2>/dev/null | grep -qE 'feedfeed|00000000|3082'); then
+              echo "Result doesn't look like a valid keystore; attempting double base64 decode..."
+              printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d | base64 -d > "$RUNNER_TEMP/release.jks" 2>/dev/null || \
+              printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | openssl base64 -d -A | openssl base64 -d -A > "$RUNNER_TEMP/release.jks"
+              SIZE=$(stat -c%s "$RUNNER_TEMP/release.jks" 2>/dev/null || echo 0)
+              echo "Decoded keystore file size (pass 2): $SIZE bytes"
+            fi
+
+            if [ "$SIZE" -lt 500 ]; then
+              echo "::error::Decoded keystore file size is too small ($SIZE bytes). KEYSTORE_B64 secret may be corrupted or truncated."
+              exit 1
+            fi
+
+            keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASS" >/dev/null || {
+              echo "::error::Failed to open keystore with provided KEYSTORE_PASS. Please verify your secret values."
+              exit 1
+            }
+
+            export KEYSTORE="$RUNNER_TEMP/release.jks"
+            export KEYSTORE_PASS="$KEYSTORE_PASS"
+          else
+            echo "::notice::Building CI APK with a temporary signing key; only version-tag builds use the release keystore."
+            unset KEYSTORE KEYSTORE_PASS
           fi
 
-          if [ "$SIZE" -lt 500 ]; then
-            echo "::error::Decoded keystore file size is too small ($SIZE bytes). KEYSTORE_B64 secret may be corrupted or truncated."
-            exit 1
-          fi
-
-          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASS" >/dev/null || {
-            echo "::error::Failed to open keystore with provided KEYSTORE_PASS. Please verify your secret values."
-            exit 1
-          }
-
-          export KEYSTORE="$RUNNER_TEMP/release.jks"
-          export KEYSTORE_PASS="$KEYSTORE_PASS"
           ./build.sh
 
       - name: Upload APK Artifact

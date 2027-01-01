@@ -1,9 +1,9 @@
 'use strict';
 const MAIN = ['abl_a', 'abl_b', 'ftm', 'op_a', 'op_b', 'modem_a', 'modem_b', 'sid_a', 'sid_b'];
 const NET = ['ALIGN_TO_128K_2', 'modemst1', 'modemst2', 'fsg', 'fsc', 'mdm1m9kefs1', 'mdm1m9kefs2', 'mdm1m9kefs3', 'last_parti'];
-const ALL18 = MAIN.concat(NET), PAGE_LIST = ['home', 'backup', 'flash', 'restart', 'about'];
+const ALL18 = MAIN.concat(NET), PAGE_LIST = ['home', 'backup', 'apps', 'flash', 'restart', 'about'];
 const $ = id => document.getElementById(id), root = document.documentElement;
-const S = { page: 'home', lang: 'en', look: { design: 'classy', light: 'pearl', mode: 'dark', warm: false, dash: 'duo', motion: true, glass: true, drift: true, touch: true, count: true }, env: null, parts: {}, history: null, sel: null, name: '', zip: false, flashTab: 'here', restartTab: 'here', usb: null, connecting: false, allow: false, cloud: null, online: null, preview: null, spot: '', update: '', hidden: '', backupTab: 'parts', apps: null, appsBusy: false, appErr: null, appSel: new Set(), appQ: '', appAll: false, appNew: false, appBig: false, appSame: true, did: null, appFiles: null, data: null, lock: false, auto: null, pf: null, net: null };
+const S = { page: 'home', lang: 'en', look: { design: 'command', light: 'commandlight', mode: 'dark', warm: false, dash: 'commanddeck', motion: true, glass: true, drift: true, touch: true, count: true }, env: null, parts: {}, history: null, sel: null, name: '', zip: false, flashTab: 'here', restartTab: 'here', usb: null, connecting: false, allow: false, cloud: null, online: null, preview: null, spot: '', update: '', hidden: '', backupTab: 'parts', apps: null, appsBusy: false, appErr: null, appSel: new Set(), appQ: '', appAll: false, appNew: false, appBig: false, appSame: true, did: null, appFiles: null, data: null, lock: false, auto: null, pf: null, net: null };
 let sheet = null, W = null, pending = {}, nextId = 1, toastTimer, waiting = null;
 
 // ---- words ----
@@ -13,7 +13,7 @@ const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp
 const nm = s => h(s).replace(/_(?=.)/g, '_<wbr>');
 const two = o => (typeof o === 'string' ? o : o ? (S.lang === 'ur' && o.ur) || o.en || o.ur || '' : '');
 const para = s => String(s).split(/\n+/).filter(Boolean).map(p => `<p>${h(p)}</p>`).join('');
-const bytes = n => n >= 1073741824 ? (n / 1073741824).toFixed(n >= 10737418240 ? 0 : 2) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const bytes = n => !Number.isFinite(n) || n < 0 ? '—' : n === 0 ? '0 B' : n >= 1073741824 ? (n / 1073741824).toFixed(n >= 10737418240 ? 0 : 2) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], p2 = n => String(n).padStart(2, '0');
 const when = ms => { const d = new Date(ms); return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}, ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
 const errText = e => { const d = e.code === 'E_SPACE' ? '' : h(e.detail || ''); return TEXT[S.lang][e.code] ? t(e.code, { d, s: bytes(+e.detail || 0) }) : t('E_OTHER', { d: h(e.code + ' ' + (e.detail || '')) }); };
@@ -29,14 +29,26 @@ window.V60 = {
   push(type, d) {
     if (type === 'activity') readDid(); else if (type === 'env') { refresh(); newApps(); if (['flash', 'restart'].includes(S.page)) readUsb(); }
     else if (type === 'usb') { S.allow = false; readUsb(true); } else if (type === 'allow') { S.allow = true; draw(); paint(); }
-    else if (type === 'toast') { S.update = ''; toast(errText({ code: d })); draw(); } else if (type === 'job') onJob(d); else if (type === 'done') onDone(d);
+    else if (type === 'toast') { S.update = ''; toast(errText({ code: d }), 'error'); draw(); } else if (type === 'job') onJob(d); else if (type === 'done') onDone(d);
+    else if (type === 'updateCenter' && typeof updateCenterEvent === 'function') updateCenterEvent(d);
     else if (type === 'pub') { if (d.step === 'download') { S.update = 'busy'; draw(); } else Admin.step(d.step); }
   },
   back() { if (W) { if (W.end) closeWork(); return true; } if (sheet) { sheet.asked ? DO.sureNo() : closeSheet(); return true; } if (Admin.back()) return true; if (S.page !== 'home') { go('home'); return true; } return false; }
 };
 const set = (key, value) => { S.env.set[key] = value; call('set', { key, value }).catch(oops); };
-function toast(x) { const e = $('toast'); e.hidden = true; e.offsetWidth; e.innerHTML = x; e.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { e.hidden = true; }, 4200); }
-const oops = e => { if (e && e.code) toast(errText(e)); else { console.error(e); toast(t('E_OTHER', { d: h(e && e.message) })); } };
+function toastClose() { clearTimeout(toastTimer); const e = $('toast'); if (e) { e.hidden = true; e.innerHTML = ''; } }
+function toast(x, kind = 'info') {
+  const e = $('toast');
+  if (!e) return;
+  const k = ['info','error','success'].includes(kind) ? kind : 'info';
+  e.hidden = true; e.offsetWidth; e.dataset.kind = k;
+  e.setAttribute('role', k === 'error' ? 'alert' : 'status');
+  e.setAttribute('aria-live', k === 'error' ? 'assertive' : 'polite');
+  e.setAttribute('aria-atomic','true');
+  e.innerHTML = `<span class="toast-symbol">${icon(k === 'error' ? 'alert' : k === 'success' ? 'ok' : 'notice')}</span><div class="toast-copy"><b>${t('toast_' + k)}</b><span>${x}</span></div><button class="toast-dismiss" data-do="toastClose" aria-label="${t('close')}">${icon('close')}</button>`;
+  e.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(toastClose, k === 'error' ? 7000 : 4500);
+}
+const oops = e => { if (e && e.code) toast(errText(e), 'error'); else { console.error(e); toast(t('E_OTHER', { d: h(e && e.message) }), 'error'); } };
 const tick = () => { if (S.look.touch) Native.tick(); };
 
 async function refresh() {
@@ -57,18 +69,19 @@ async function readUsb(fresh) {
   const edl = S.usb.cable === 'edl' && !S.usb.connected && D().switches.other && D().switches.edl;
   if (!edl) S.edlTried = false;
   else if (!S.edlTried && !S.connecting && !W && !Admin.shown() && (fresh || S.page === 'flash')) { S.edlTried = true; closeSheet(); S.flashTab = 'other'; if (S.page !== 'flash') go('flash'); return DO.connect(); }
-  if (['flash', 'restart'].includes(S.page)) draw();
+  if (['flash', 'restart'].includes(S.page) || (S.page === 'home' && ['workspace', 'commanddeck'].includes(S.look.dash))) draw();
   if (fresh) autoLink();
 }
 
 // ---- published data ----
 /** Defaults, with every part the owner has published in their place. */
-function merge(d) { const o = {}; for (const k in DEFAULTS) o[k] = d && d[k] !== undefined && d[k] !== null ? (['switches', 'owner', 'look', 'notice', 'places'].includes(k) ? { ...DEFAULTS[k], ...d[k] } : d[k]) : DEFAULTS[k]; o.rev = d ? d.rev || 0 : 0; o.time = d ? d.time || 0 : 0; return o; }
+function merge(d) { const o = {}; for (const k in DEFAULTS) o[k] = d && d[k] !== undefined && d[k] !== null ? (['switches', 'owner', 'look', 'notice', 'places', 'placeStash'].includes(k) ? { ...DEFAULTS[k], ...d[k] } : d[k]) : DEFAULTS[k]; if (d && d.look && !Object.prototype.hasOwnProperty.call(d.look, 'mode') && isLight(d.look.design)) { o.look.light = d.look.design; o.look.design = DEFAULTS.look.design; o.look.mode = 'light'; } o.rev = d ? d.rev || 0 : 0; o.time = d ? d.time || 0 : 0; return o; }
 const D = () => S.preview || S.cloud || (S.cloud = merge(null));
 const shown = l => (l || []).filter(x => x.on !== false);
-async function readCloud(fresh) { try { const r = await call('cloud', { fresh }); if (r.data) { S.cloud = merge(r.data); if (S.env && !S.env.set.look) startLook(); } draw(); offerUpdate(); } catch (e) { if (e.code !== 'E_OFFLINE') oops(e); } }
+const visiblePages = () => PAGE_LIST.filter(p => p !== 'apps' || D().switches.apps !== false);
+async function readCloud(fresh) { try { const r = await call('cloud', { fresh }); S.cloud = merge(r.data); if (S.env && !S.env.set.look) { startLook(); mood(); } draw(); offerUpdate(); } catch (e) { if (e.code !== 'E_OFFLINE') oops(e); } }
 async function readOnline() { if (!D().switches.online) return; try { S.online = await call('online', { count: S.look.count }); if (['home', 'about'].includes(S.page)) draw(); } catch (e) { /* no internet: the number stays hidden */ } }
-const newer = () => { const u = D().update; return u && u.file && u.code > S.env.code ? u : null; };
+const newer = () => updateCandidate(D(), S.env && S.env.set, S.env && S.env.code);
 
 // ---- small pieces ----
 const btn = (label, act, o = {}) => `<button class="btn ${o.cls || ''}" data-do="${act}"${o.arg != null ? ` data-arg="${h(o.arg)}"` : ''}${o.off ? ' disabled' : ''}>${o.icon ? icon(o.icon) : ''}<span>${label}</span></button>`;
@@ -96,14 +109,20 @@ const PICTURE = {
   },
   map(saved) { const lane = (title, names, k) => `<div class="lane"><span>${title}</span><div class="slabs">${names.map((x, i) => `<i class="slab ${saved.has(x) ? 'full' : ''}" style="--k:${k + i}"></i>`).join('')}</div></div>`; return `<div class="dash map">${lane(t('main_group'), MAIN, 0)}${lane(t('net_group'), NET, 9)}</div>`; }
 };
-const meter = (name, right, v) => `<div class="meter"><div><b>${name}</b><span class="num">${right}</span></div><div class="track"><i style="--v:${Math.max(.02, Math.min(1, v))}"></i></div></div>`;
+const meter = (name, right, v) => `<div class="meter"><div><b>${name}</b><span class="num">${right}</span></div><div class="track"><i style="--v:${Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0}"></i></div></div>`;
 
 // ---- pages ----
 const PAGES = {
   backup() {
-    const tabs = [['parts', t('bt_parts')], D().switches.apps && ['apps', t('bt_apps')], ['auto', t('bt_auto')]].filter(Boolean);
+    const tabs = [['parts', t('bt_parts')], ['auto', t('bt_auto')]];
     if (!tabs.some(x => x[0] === S.backupTab)) S.backupTab = 'parts';
-    return seg('backupTab', tabs) + { parts: PAGES.parts, apps: appsTab, auto: autoTab }[S.backupTab]();
+    return seg('backupTab', tabs) + { parts: PAGES.parts, auto: autoTab }[S.backupTab]() + (typeof premiumEntryRows === 'function' ? premiumEntryRows(['backupVault','storageAnalyzer']) : '');
+  },
+  apps() {
+    if (D().switches.apps === false) return note('alert', '',t('apps_disabled'));
+    const extras = typeof premiumEntryRows === 'function' ? premiumEntryRows(['backupVault','appManager','privacyDashboard']) : '';
+    if (S.env.previewOnly && typeof appsDataPreview === 'function') return appsDataPreview() + extras;
+    return appsTab() + extras;
   },
   parts() {
     const p = S.parts.here;
@@ -140,15 +159,47 @@ const PAGES = {
       + `<h2>${t('g_tools')}</h2>${rows((other ? '' : row('verify', t('bc_t'), t('bc_row_s'), 'bootCheck')) + row('wipe', t('fr_t'), t('fr_s_short'), 'frOpen', { arg: other ? 'usb' : '', off: !on || edl }))}`;
   },
   about() {
-    const d = D(), o = d.owner, up = newer(), on = S.online;
-    return `<section class="gl person"><div class="dp"><svg class="band" viewBox="0 0 240 240"><defs><linearGradient id="bandfill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--acc)"/><stop offset="1" stop-color="var(--acc2)"/></linearGradient></defs>${arcs(106, 117).map(x => `<path d="${x}"/>`).join('')}</svg>${/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(o.dp || '') ? `<img src="${o.dp}" alt="">` : `<span>${LOGO_MARK}</span>`}</div>
-        <h1>${h(o.name)}</h1><p style="margin:4px auto 0;font-weight:640">${h(two(o.tagline))}</p><p class="soft" style="margin:10px auto 0">${h(two(o.bio))}</p></section>
-      ${d.switches.online && on ? `<div class="gl three num" style="margin-top:12px">${[['on_now', on.now], ['on_today', on.today], ['on_all', on.all]].map(x => `<div><b>${Number(x[1]).toLocaleString('en')}</b><span>${t(x[0])}</span></div>`).join('')}</div>` : ''}
-      <h2>${t('community')}</h2><div class="links">${shown(d.links).filter(l => isLink(l.url)).map(l => `<button class="gl" data-do="open" data-arg="${h(l.url)}">${icon(LINK_ICONS.includes(l.icon) ? l.icon : 'link')}<span>${h(two(l.title))}</span></button>`).join('')}</div>
-      ${donateSection()}<h2>${t('up_section')}</h2>${up ? updateStrip(up) : ''}${rows((up ? '' : row('update', t('check_update'), S.update === 'busy' ? t('checking') : S.update === 'same' ? t('up_none') : t('version', { v: h(S.env.version) }), 'checkUpdate')) + row('look', t('look'), DESIGNS.find(x => x[0] === theme())[1], 'lookSheet') + row('permission', t('perms'), t('perms_s'), 'perms'))}
-      <h2>${t('policies')}</h2>${rows(shown(d.policies).map(p => row('policy', h(two(p.title)), '', 'openPolicy', { arg: d.policies.indexOf(p) })).join('') + row('licence', t('made_with'), 'Shizuku-API, XZ for Java, Archivo, Lucide, Simple Icons', 'licences'))}
-      ${Admin.known() ? `<div style="height:12px"></div>${rows(row('admin', t('admin'), t('admin_s'), 'adminOpen'))}` : ''}
-      <button class="ver" data-do="version">V60 Toolkit ${h(S.env.version)}</button>`;
+    const d = D(), e = S.env, o = d.owner || DEFAULTS.owner, up = newer(), on = S.online;
+    const ab = (en, ur) => S.lang === 'ur' ? ur : en;
+    const validRecords = v => Array.isArray(v) ? v.filter(Boolean) : [];
+    const linkRecords = shown(validRecords(d.links)).filter(l => isLink(l.url));
+    const policies = shown(validRecords(d.policies)), isDemo = e.previewOnly === true;
+    const appVersion = h(e.version || t('unknown')), code = Number.isInteger(e.code) && e.code >= 0 ? e.code : null;
+    const avatar = typeof o.dp === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(o.dp) ? `<img src="${h(o.dp)}" alt="">` : `<span>${LOGO_MARK}</span>`;
+    const section = (ic, title, sub = '') => `<div class="about-section-head"><span class="orb">${icon(ic)}</span><div class="grow"><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
+    const demoAdmin = `<section class="gl about-admin-entry"><span class="orb">${icon('admin')}</span><div class="grow"><b>${ab('Explore the Admin panel', 'Admin panel dekhein')}</b><p>${ab('Local demo only. No credentials, live publishing or public changes.', 'Sirf local demo. Token, password ya live publishing nahi hogi.')}</p>${btn(ab('Open Admin demo','Admin demo kholein'),'adminOpen',{cls:'main',icon:'admin'})}</div></section>`;
+    const resources = [
+      d.switches.library && isLink(d.places.library) && ['library',ab('ROM library','ROM library'),ab('Browse the owner’s ROM catalog','Owner ki ROM list dekhein'),'quick','library'],
+      isLink(d.places.guide) && ['website',ab('Device guides','Device guides'),ab('Read the owner’s instructions and guides','Owner ki guides aur instructions parhein'),'siteOpen',d.places.guide],
+      (d.switches.pc || d.switches.tools) && isLink(d.places.tools) && ['pc',ab('Platform tools','Platform tools'),ab('Get the published PC tools link','Publish hua PC tools link kholein'),'open',d.places.tools]
+    ].filter(Boolean);
+    const count = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v).toLocaleString('en') : '—';
+    const look = DESIGNS.find(x => x[0] === theme());
+    return `<div class="about-page">
+      <section class="gl about-app">
+        <div class="about-app-top"><span>${ab('ABOUT THIS APP','APP KI MALUMAT')}</span><span class="about-version num">V${appVersion}</span></div>
+        <div class="about-app-main"><div class="about-app-logo" aria-hidden="true">${LOGO}</div><div class="grow"><h1>V60 Toolkit</h1><p>${ab('Backup, diagnostics and recovery tools for the V60 community.','V60 community ke backup, diagnostics aur recovery tools.')}</p><div class="about-badges"><span>${t('version',{v:appVersion})}</span>${code !== null ? `<span>${ab('Build','Build')} ${code}</span>` : ''}${isDemo ? `<span class="about-badge-accent">${ab('Preview only','Sirf preview')}</span>` : ''}</div></div></div>
+        <div class="about-app-bottom">${icon('verify')}<span>${ab('Independent toolkit · Check compatibility before flashing.','Independent toolkit · Flash se pehle compatibility check karein.')}</span></div>
+      </section>
+      ${isDemo ? demoAdmin : ''}
+      ${typeof premiumEntryRows === 'function' ? premiumEntryRows(['updateCenter','personalizationStudio','communityHub']) : ''}
+      ${section('owner',ab('Meet the owner','Owner se milein'),ab('The people and project behind V60 Toolkit','V60 Toolkit ke peeche owner aur project'))}
+      <section class="gl person about-person"><div class="about-person-top"><div class="dp about-avatar">${avatar}</div><div class="grow"><h2>${h(o.name || t('unknown'))}</h2>${two(o.tagline) ? `<p class="about-tagline">${h(two(o.tagline))}</p>` : ''}</div></div>${two(o.bio) ? `<div class="para about-bio">${para(two(o.bio))}</div>` : ''}</section>
+      ${d.switches.online && on ? `<div class="gl three num about-community-count">${[['on_now',on.now],['on_today',on.today],['on_all',on.all]].map(x=>`<div><b>${count(x[1])}</b><span>${t(x[0])}</span></div>`).join('')}</div>` : ''}
+      ${section('update',t('up_section'),ab('Update channel and installed app version','Update channel aur installed app version'))}
+      <section class="gl about-update"><div class="about-update-head"><div><span>${ab('Installed version','Installed version')}</span><b class="num">${appVersion}</b></div>${up ? `<span class="about-status ready">${ab('Update available','Update tayar hai')}</span>` : S.update === 'same' ? `<span class="about-status">${ab('Up to date','Latest version')}</span>` : ''}</div>
+        ${up ? updateStrip(up) : ''}${rows((up ? '' : row('update',t('check_update'),S.update === 'busy' ? t('checking') : S.update === 'same' ? t('up_none') : t('version',{v:appVersion}),'checkUpdate')) + updateChannelRow() + row('look',t('look'),h(look ? look[1] : t('unknown')),'lookSheet') + row('permission',t('perms'),t('perms_s'),'perms'))}
+      </section>
+      ${linkRecords.length ? section('users',ab('Community & contact','Community aur rabta'),ab('Connect with the owner and other users','Owner aur dusre users se rabta karein')) + `<div class="links about-links">${linkRecords.map(l=>`<button class="gl about-link" data-do="open" data-arg="${h(l.url)}"><span class="orb">${icon(LINK_ICONS.includes(l.icon) ? l.icon : 'link')}</span><span class="about-link-title">${h(two(l.title) || l.url)}</span>${icon('next')}</button>`).join('')}</div>` : ''}
+      ${resources.length ? section('library',ab('Resources & guides','Resources aur guides'),ab('Explore the published catalog, guides and tools','Publish hui ROM list, guides aur tools dekhein')) + rows(resources.map(([ic,title,sub,act,arg])=>row(ic,title,sub,act,{arg})).join('')) : ''}
+      ${donateSection()}
+      ${section('policy',t('policies'),ab('Read before using advanced tools','Advanced tools use karne se pehle parhein'))}
+      <div class="gl about-policy-note">${icon('alert')}<p>${ab('Keep important backups private. Review the safety, privacy and disclaimer information before changing a phone.','Zaroori backups private rakhein. Phone par tabdeeli se pehle safety, privacy aur disclaimer parhein.')}</p></div>
+      ${rows(policies.map(p=>row('policy',h(two(p.title)),'','openPolicy',{arg:d.policies.indexOf(p)})).join('') + row('licence',t('made_with'),'Shizuku-API, XZ for Java, Archivo, Lucide, Simple Icons','licences'))}
+      ${!isDemo && Admin.known() ? section('admin',t('admin'),ab('Owner-only settings','Sirf owner ki settings')) + rows(row('admin',t('admin'),t('admin_s'),'adminOpen')) : ''}
+      <div class="about-foot"><span class="about-foot-mark">${LOGO_MARK}</span><button class="ver" data-do="version">V60 Toolkit ${appVersion}</button><span>${ab('Independent project for the V60 community','V60 community ka independent project')}</span></div>
+    </div>`;
+
   }
 };
 const noticeKey = () => { const n = D().notice; return n.text.en + '|' + n.text.ur + '|' + n.url; };
@@ -186,8 +237,8 @@ function goOn() { if (!waiting || !sheet || !sheet.perm) return; if (waiting.lis
 function permsSheet() { openSheet(() => t('perms'), () => `<p class="soft" style="margin-bottom:8px">${t('perms_s')}</p>${permRow('root', PERM.root)}${shizukuRow()}${permRow('files', PERM.files)}${row('notify', t('a_notify'), S.env.notify ? t('s_allowed') : t('s_notify'), '', { end: S.env.notify ? good : btn(t('allow'), 'notify', { cls: 'slim main' }) })}${row('usb', t('a_usb'), t('s_usb'), '', { end: ' ' })}${row('download', t('a_install'), t('s_install'), '', { end: ' ' })}`); }
 
 // ---- sheets ----
-function openSheet(title, body, o) { sheet = { title, body, ...o }; drawSheet(true); }
-function closeSheet() { if (sheet && sheet.perm) waiting = null; sheet = null; $('sheet').hidden = true; $('sheet').innerHTML = ''; }
+function openSheet(title, body, o) { const wasPersonal = sheet && sheet.personalDraft; sheet = { title, body, ...o }; if (wasPersonal && !sheet.personalDraft && typeof personalizationApply === "function") mood(); drawSheet(true); }
+function closeSheet() { if (sheet && sheet.adminPublish && Admin.publishing()) return; const wasPersonal = sheet && sheet.personalDraft; if (sheet && sheet.perm) waiting = null; sheet = null; $('sheet').hidden = true; $('sheet').innerHTML = ''; if (wasPersonal && typeof personalizationApply === "function") mood(); }
 function drawSheet(fresh) {
   if (!sheet) return;
   const el = $('sheet'), old = el.querySelector('.sheet'), y = old && !fresh ? old.scrollTop : 0;
@@ -195,13 +246,13 @@ function drawSheet(fresh) {
   if (old && !fresh) { old.innerHTML = inner; old.scrollTop = y; } else { el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" tabindex="-1">${inner}</div>`; el.hidden = false; el.firstChild.focus({ preventScroll: true }); }
   if (sheet.after) sheet.after();
 }
-function confirmSheet(title, text, button) { openSheet(() => title(), () => `<p>${text()}</p><div class="btns">${button()}</div>`); }
+function confirmSheet(title, text, button) { openSheet(() => title(), () => `<div class="premium-confirm"><span class="orb">${icon('alert')}</span><p>${text()}</p></div><div class="btns">${button()}</div>`); }
 
 function lookSheet() {
   const L = S.look, sw = (k, ic, name) => toggle(L[k], ic, t('sw_' + name), t('sw_' + name + '_s'), 'lookToggle', k);
   openSheet(() => t('look'), () => `<p class="sub" style="margin-top:4px">${t('language')}</p><div class="chips">${[['en', 'English'], ['ur', 'Roman Urdu']].map(x => `<button class="chip" data-do="langTo" data-arg="${x[0]}" aria-pressed="${S.lang === x[0]}">${icon('language')}${x[1]}</button>`).join('')}</div><p class="sub">${t('md_t')}</p><div class="chips">${[['light', 'day'], ['dark', 'night'], ['auto', 'daynight']].map(x => `<button class="chip" data-do="mode" data-arg="${x[0]}" aria-pressed="${L.mode === x[0]}">${icon(x[1])}${t('md_' + x[0])}</button>`).join('')}</div><div style="margin-top:8px">${sw('warm', 'nightlight', 'warm')}</div><p class="sub" style="margin-top:10px">${t('designs')}</p><div class="designs">${DESIGNS.map(x => `<button class="demo" data-theme="${x[0]}" data-do="design" data-arg="${x[0]}" aria-pressed="${theme() === x[0]}"><i></i><span>${x[1]}</span>${icon('check')}</button>`).join('')}</div>
     <p class="sub">${t('dash')}</p><div class="chips">${DASHES.map(x => `<button class="chip" data-do="dash" data-arg="${x}" aria-pressed="${L.dash === x}">${icon(x)}${t('d_' + x)}</button>`).join('')}</div>
-    <div style="margin-top:14px">${sw('motion', 'motion', 'motion')}${sw('glass', 'glass', 'glass')}${sw('drift', 'waves', 'drift')}${sw('touch', 'touch', 'touch')}${D().switches.online ? sw('count', 'users', 'count') : ''}${toggle(S.auto && S.auto.news, 'notice', t('nw_t'), t('nw_s'), 'newsToggle')}${row('widget', t('wd_t'), t('wd_s'), 'widget')}</div>`);
+    <div style="margin-top:14px">${sw('motion', 'motion', 'motion')}${sw('glass', 'glass', 'glass')}${sw('drift', 'waves', 'drift')}${sw('touch', 'touch', 'touch')}${D().switches.online ? sw('count', 'users', 'count') : ''}${toggle(S.auto && S.auto.news, 'notice', t('nw_t'), t('nw_s'), 'newsToggle')}${row('widget', t('wd_t'), t('wd_s'), 'widget')}${typeof setupModeButton === 'function' ? setupModeButton() : ''}${typeof premiumEntryRows === 'function' ? premiumEntryRows(['personalizationStudio','smartProfiles']) : ''}</div>`);
 }
 
 function backupSheet(b) {
@@ -255,7 +306,7 @@ function fileSheet(f, target, parts) {
 }
 
 // ---- running work ----
-const JOB = { auto: 'j_backup', backup: 'j_backup', verify: 'j_verify', zip: 'j_zip', restore: 'j_restore', flash: 'j_flash', kernel: 'j_kernel', sideload: 'j_sideload', apps: 'j_apps', appRestore: 'j_appRestore', cloudSend: 'j_cloudSend', cloudGet: 'j_cloudGet', dataRestore: 'j_dataRestore', inspect: 'j_inspect' };
+const JOB = { auto: 'j_backup', backup: 'j_backup', verify: 'j_verify', zip: 'j_zip', restore: 'j_restore', flash: 'j_flash', kernel: 'j_kernel', sideload: 'j_sideload', apps: 'j_apps', appRestore: 'j_appRestore', cloudSend: 'j_cloudSend', cloudGet: 'j_cloudGet', dataRestore: 'j_dataRestore', inspect: 'j_inspect', vaultSeal:'j_vaultSeal',vaultVerify:'j_verify',vaultRestore:'j_vaultRestore' };
 const newWork = (kind, args, tiles) => ({ kind, args, tiles: tiles || [], state: {}, phase: 'p_start', name: '', bytes: null, log: [], result: {}, end: null, lock: false, fresh: true, t0: Date.now(), marks: [] });
 async function start(method, args, kind, tiles, failed = oops) {
   if (W) return;
@@ -280,7 +331,7 @@ function onJob(d) {
 }
 function onDone(r) { if (!W) return; S.appFiles = null; if (/^apps?Restore$/.test(W.kind)) S.apps = null; if (W.kind === 'inspect' && r.ok) return inspected(W.result); if (W.term) termDone(r); W.end = r; W.fresh = true; drawWork(); tick(); $('work').scrollTop = 0; if (S.env.storage) call('history').then(x => { S.history = x; draw(); }).catch(oops); }
 /** Looks once more at the apps when this app comes back to the front: one may have been installed or removed. */
-async function newApps() { if (!S.apps || W || S.appsBusy || S.page !== 'backup' || S.backupTab !== 'apps') return; try { const key = l => l.map(a => a.pkg + a.code).sort().join(); if (key(await call('apps')) !== key(S.apps)) readApps(); } catch (e) { /* the list stays as it was */ } }
+async function newApps() { if (!S.apps || W || S.appsBusy || S.page !== 'apps') return; try { const key = l => l.map(a => a.pkg + a.code).sort().join(); if (key(await call('apps')) !== key(S.apps)) readApps(); } catch (e) { /* the list stays as it was */ } }
 function closeWork() { const back = W && W.term; W = null; $('work').hidden = true; $('work').innerHTML = ''; S.name = ''; mood(); call('forget').catch(oops); enter(1); draw(); if (back) terminal(); else if (['flash', 'restart'].includes(S.page)) readUsb(); }
 const pct = () => W.bytes && W.bytes.total ? Math.min(1, W.bytes.all / W.bytes.total) : ['verify', 'appsRestore'].includes(W.kind) && W.at ? W.at[0] / W.at[1] : null;
 /** Time, speed and what is left, from the last few seconds. */
@@ -325,42 +376,88 @@ function drawWork() {
 const isLight = d => LIGHT.includes(d);
 const theme = () => { const L = S.look, light = L.mode === 'auto' ? !(S.env && S.env.night) : L.mode === 'light'; return light ? L.light : L.design; };
 /** Puts one design where it belongs, by day or by night. */
-function useDesign(d) { const L = S.look; if (isLight(d)) L.light = d; else L.design = d; if (theme() !== d) L.mode = isLight(d) ? 'light' : 'dark'; }
+function useDesign(d) {
+  if (!DESIGNS.some(x => x[0] === d)) return;
+  const L = S.look, light = isLight(d);
+  if (light) L.light = d; else L.design = d;
+  if (d === 'command') L.light = 'commandlight';
+  if (d === 'commandlight') L.design = 'command';
+  if (theme() !== d) L.mode = light ? 'light' : 'dark';
+}
 function mood() {
   const L = S.look; root.dataset.theme = theme(); root.dataset.warm = L.warm ? 'on' : 'off'; root.dataset.glass = L.glass ? 'on' : 'off'; root.dataset.motion = L.motion ? 'on' : 'off'; root.dataset.drift = L.drift && !W ? 'on' : 'off';
+  if (typeof personalizationApply === "function") personalizationApply();
   let bg = getComputedStyle(root).getPropertyValue('--bg').trim(); if (L.warm) bg = '#' + [255, 154, 61].map((w, i) => Math.round(parseInt(bg.slice(1 + i * 2, 3 + i * 2), 16) * (.58 + .42 * w / 255)).toString(16).padStart(2, '0')).join('');
   Native.bars(bg, isLight(theme()));
 }
 function saveLook() { set('look', JSON.stringify(S.look)); mood(); }
-function startLook() { useDesign(DESIGNS.some(x => x[0] === D().look.design) ? D().look.design : 'classy'); S.look.dash = DASHES.includes(D().look.dash) ? D().look.dash : 'duo'; mood(); }
+// Published 5.6 defaults are migrated to the new visual system, while deliberate
+// alternative themes and dashboard choices remain selectable.
+function startLook() {
+  const look = D().look || {}, legacy = look.design === 'classy' && look.dash === 'duo';
+  useDesign(!legacy && DESIGNS.some(x => x[0] === look.design) ? look.design : 'command');
+  if (!legacy && isLight(look.light) && !isLight(look.design)) S.look.light = look.light;
+  if (['dark', 'light', 'auto'].includes(look.mode)) S.look.mode = look.mode;
+  S.look.dash = !legacy && DASHES.includes(look.dash) ? look.dash : 'commanddeck';
+}
+function restoreLookSettings(settings) {
+  const l = S.look;
+  let saved = null;
+  try { if (typeof settings.look === 'string') saved = JSON.parse(settings.look); } catch (_) {}
+  const usable = saved && typeof saved === 'object' && !Array.isArray(saved);
+  if (usable) {
+    for (const k in l) if (typeof saved[k] === typeof l[k]) l[k] = saved[k];
+    if (!DESIGNS.some(x => x[0] === l.design)) l.design = 'command';
+    if (isLight(l.design)) { l.light = l.design; l.design = 'command'; if (!saved.mode) l.mode = 'light'; }
+    if (!isLight(l.light)) l.light = 'commandlight';
+    if (!['dark','light','auto'].includes(l.mode)) l.mode = 'dark';
+    if (!DASHES.includes(l.dash)) l.dash = 'commanddeck';
+    if (settings.uiDesign57 !== '1' && settings.dash52 !== '1') l.dash = 'duo';
+    if (settings.uiDesign57 !== '1' && l.design === 'classy' && l.light === 'pearl' && l.dash === 'duo') {
+      l.design = 'command'; l.light = 'commandlight'; l.dash = 'commanddeck';
+    } else if (settings.uiDesign57 !== '1' && l.design === 'command' && l.light === 'pearl') {
+      l.light = 'commandlight';
+    }
+  } else {
+    startLook();
+    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion:reduce)').matches) l.motion = false;
+  }
+  if (settings.uiDesign57 !== '1' || !usable || JSON.stringify(saved) !== JSON.stringify(l)) { set('uiDesign57', '1'); set('dash52','1'); set('look', JSON.stringify(l)); }
+}
 let entering;
 function enter(dir) { const p = $('page'); p.style.setProperty('--dir', dir); p.classList.remove('enter'); p.offsetWidth; p.classList.add('enter'); clearTimeout(entering); entering = setTimeout(() => p.classList.remove('enter'), 1300); countUp(); }
-function countUp() { if (!S.look.motion) return; requestAnimationFrame(() => document.querySelectorAll('[data-up]').forEach(e => { const to = +e.dataset.up, t0 = performance.now(); const f = now => { const k = Math.min(1, (now - t0) / 820); if (!e.isConnected) return; e.textContent = Math.round(to * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(f); }; requestAnimationFrame(f); })); }
+function countUp() { if (!S.look.motion || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion:reduce)').matches)) return; requestAnimationFrame(() => document.querySelectorAll('[data-up]').forEach(e => { const to = +e.dataset.up, t0 = performance.now(); const f = now => { const k = Math.min(1, (now - t0) / 820); if (!e.isConnected) return; e.textContent = Math.round(to * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(f); }; requestAnimationFrame(f); })); }
 function draw() {
   if (!S.env) return;
+  if (!visiblePages().includes(S.page)) S.page = 'home';
   root.lang = S.lang === 'ur' ? 'ur-Latn' : 'en';
   const lit = isLight(theme());
   $('top').innerHTML = `<span class="logo">${LOGO}</span><b class="mark">V60 Toolkit</b><span class="grow"></span><button class="tool" data-do="lang" id="lang" aria-label="${t('language')}: ${t('switch_lang')}">${S.lang === 'en' ? 'EN' : 'UR'}</button><button class="tool" data-do="power" id="power" aria-label="${t('power')}">${icon('power')}</button><button class="tool" data-do="night" id="night" aria-label="${t(lit ? 'md_dark' : 'md_light')}">${icon(lit ? 'night' : 'day')}</button><button class="tool" data-do="lookSheet" id="look" aria-label="${t('look')}">${icon('theme')}</button>`;
   const f = document.activeElement, id = f && f.id, sel = id && f.selectionStart;
   // Keep where the segment's drop was, so it travels instead of jumping.
   const page = $('page'), oldAt = {}; page.querySelectorAll('[data-seg]').forEach(s => { oldAt[s.dataset.seg] = s.style.getPropertyValue('--at'); });
-  page.innerHTML = PAGES[S.page]();
+  page.innerHTML = (S.env.previewOnly ? note('alert', 'V60 Toolkit 5.7 PREVIEW', S.lang === 'ur' ? '5.6 ke saath test. Flash, backup writes aur publishing band hain.' : 'Side-by-side testing. Flashing, backup writes and publishing are disabled.', '', true) : '') + PAGES[S.page]();
   page.querySelectorAll('[data-seg]').forEach(s => { const to = s.style.getPropertyValue('--at'), from = oldAt[s.dataset.seg]; if (from !== undefined && from !== to) { s.style.setProperty('--at', from); s.offsetWidth; requestAnimationFrame(() => s.style.setProperty('--at', to)); } });
   if (S.preview) page.insertAdjacentHTML('beforeend', `<div class="gl peek"><span>${t('ad_previewing')}</span>${btn(t('ad_leave'), 'leavePreview', { cls: 'slim main' })}</div>`);
   if (id && $(id) && $(id) !== f && !sheet && !Admin.shown()) { $(id).focus({ preventScroll: true }); if (sel != null) try { $(id).setSelectionRange(sel, sel); } catch (e) { /* not a text field */ } }
   drawDock(); if (!(sheet && sheet.still)) drawSheet(); if (W) drawWork();
+  if (typeof personalizationRenderOneHand === "function") personalizationRenderOneHand();
 }
 function drawDock() {
-  const d = $('dock');
-  if (!d.firstChild) { d.classList.add('gl'); d.innerHTML = '<i class="travel"></i>' + PAGE_LIST.map(p => `<button data-do="go" data-arg="${p}">${icon(p)}<span></span></button>`).join(''); }
-  const at = PAGE_LIST.indexOf(S.page); d.style.setProperty('--n', PAGE_LIST.length); d.style.setProperty('--at', at); $('sky').style.setProperty('--page', at - 2);
-  PAGE_LIST.forEach((p, i) => { const b = d.children[i + 1]; b.lastChild.textContent = t(p); p === S.page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
+  const d = $('dock'), pages = visiblePages(), key = pages.join(':');
+  if (!d.firstChild || d.dataset.pages !== key) { d.dataset.pages = key; d.classList.add('gl'); d.innerHTML = '<i class="travel"></i>' + pages.map(p => `<button data-do="go" data-arg="${p}">${icon(p)}<span></span></button>`).join(''); }
+  const at = Math.max(0, pages.indexOf(S.page)); d.style.setProperty('--n', pages.length); d.style.setProperty('--at', at); $('sky').style.setProperty('--page', at - Math.floor(pages.length / 2));
+  pages.forEach((p, i) => { const b = d.children[i + 1]; b.lastChild.textContent = t(p); p === S.page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
 }
 function go(p) {
-  const from = PAGE_LIST.indexOf(S.page), to = PAGE_LIST.indexOf(p), b = $('dock').children[to + 1]; S.page = p; S.spot = '';
-  if (b) { b.classList.remove('hop'); b.offsetWidth; b.classList.add('hop'); }
-  draw(); if (from !== to) enter(to > from ? 1 : -1); scrollTo(0, 0);
+  const pages = visiblePages(), from = pages.indexOf(S.page), to = pages.indexOf(p);
+  if (to < 0) { if (p === 'apps') toast(t('apps_disabled')); return; }
+  S.page = p; S.spot = '';
+  draw(); const b = $('dock').children[to + 1];
+  if (b && S.look.motion) { b.classList.remove('hop'); b.offsetWidth; b.classList.add('hop'); }
+  if (from !== to) enter(to > from ? 1 : -1); scrollTo(0, 0);
   if (p === 'flash' || p === 'restart') readUsb(); if (p === 'about' || p === 'home') readOnline();
+  if (p === 'apps') newApps();
 }
 
 async function choose(target) {
@@ -381,12 +478,12 @@ function askRestart(to, target) {
 async function doRestart(target, to) { closeSheet(); toast(t('restarting')); try { await call('reboot', { target, to }); } catch (e) { oops(e); } }
 
 const DO = {
-  go, closeSheet, closeWork, tab(a) { const [k, v] = a.split(':'); S[k] = v; draw(); if (v === 'other') readUsb(); },
+  go, closeSheet, closeWork, toastClose, tab(a) { const [k, v] = a.split(':'); if (k === 'backupTab' && v === 'apps') return go('apps'); S[k] = v; draw(); if (v === 'other') readUsb(); },
   lang() { S.lang = S.lang === 'en' ? 'ur' : 'en'; set('lang', S.lang); draw(); Admin.draw(); }, lookSheet,
   langTo(k) { if (S.lang !== k) DO.lang(); },
-  design(k) { useDesign(k); saveLook(); draw(); }, mode(k) { S.look.mode = k; saveLook(); draw(); }, night() { DO.mode(isLight(theme()) ? 'dark' : 'light'); }, dash(k) { S.look.dash = k; saveLook(); draw(); }, lookToggle(k) { S.look[k] = !S.look[k]; saveLook(); draw(); if (k === 'count') readOnline(); },
+  design(k) { useDesign(k); saveLook(); draw(); }, mode(k) { S.look.mode = k; saveLook(); draw(); }, night() { DO.mode(isLight(theme()) ? 'dark' : 'light'); }, dash(k) { if (!DASHES.includes(k)) return; S.look.dash = k; saveLook(); draw(); }, lookToggle(k) { S.look[k] = !S.look[k]; saveLook(); draw(); if (k === 'count') readOnline(); },
   spot(n) { S.spot = S.spot === n ? '' : n; draw(); }, perms: permsSheet, hideNotice() { S.hidden = noticeKey(); set('notice', S.hidden); draw(); },
-  quick(k) { if (k === 'apps') { S.backupTab = 'apps'; return go('backup'); } if (k === 'library') return librarySheet(); if (k === 'check') return preflight(); if (k === 'net') return netSheet(); if (k === 'logs') return DO.logsHere(); if (k === 'term') { S.flashTab = 'other'; go('flash'); return terminal(); } S.flashTab = k === 'pc' ? 'pc' : 'other'; go('flash'); if (k === 'edl') readUsb().then(() => { if (modeOf(S.usb) !== 'edl' && S.usb.cable !== 'edl') edlGuide(); }); },
+  quick(k) { if (k === 'apps') return go('apps'); if (k === 'library') return librarySheet(); if (k === 'check') return preflight(); if (k === 'net') return netSheet(); if (k === 'logs') return DO.logsHere(); if (k === 'term') { S.flashTab = 'other'; go('flash'); return terminal(); } S.flashTab = k === 'pc' ? 'pc' : 'other'; go('flash'); if (k === 'edl') readUsb().then(() => { if (modeOf(S.usb) !== 'edl' && S.usb.cable !== 'edl') edlGuide(); }); },
   openPost(i) { textSheet(D().posts[i]); }, openPolicy(i) { textSheet(D().policies[i]); }, licences() { textSheet({ title: t('made_with'), text: 'Shizuku-API (MIT)\nXZ for Java (public domain)\nArchivo (SIL Open Font License)\nLucide (ISC)\nSimple Icons (CC0)' }); },
   async root() { try { S.env = await call('askRoot'); set('root', '1'); S.parts.here = null; await refresh(); } catch (e) { oops(e); } },
   askShizuku() { call('askShizuku').catch(oops); }, shizuku() { Native.shizuku(); }, storage() { Native.storage(); }, notify() { Native.notifications(); }, skipNotify() { set('noNotify', '1'); draw(); goOn(); },
@@ -409,7 +506,7 @@ const DO = {
   async stop() { if (await call('cancel').catch(() => false)) toast(t('stopped')); },
   tool() { need(['files'], async () => { try { toast(t('pc_saved', { f: h((await call('tool')).folder) })); } catch (e) { oops(e); } }); },
   copy(x) { Native.copy(x); toast(t('copied')); }, open(u) { if (isLink(u)) Native.open(u); },
-  async checkUpdate() { S.update = 'busy'; draw(); try { const r = await call('cloud', { fresh: true }); if (r.data) S.cloud = merge(r.data); S.update = newer() ? '' : 'same'; } catch (e) { S.update = ''; oops(e); } draw(); },
+  async checkUpdate() { S.update = 'busy'; draw(); try { const r = await call('cloud', { fresh: true }); S.cloud = merge(r.data); S.update = newer() ? '' : 'same'; } catch (e) { S.update = ''; oops(e); } draw(); },
   async install() { S.update = 'busy'; draw(); try { await call('install'); } catch (e) { oops(e); } S.update = ''; draw(); },
   version() { S.taps = (S.taps || 0) + 1; clearTimeout(S.tapTimer); S.tapTimer = setTimeout(() => { S.taps = 0; }, 2500); if (S.taps >= 5) { S.taps = 0; Admin.open(); } }, adminOpen() { Admin.open(); }, leavePreview() { S.preview = null; S.page = 'about'; draw(); Admin.reopen(); }
 };

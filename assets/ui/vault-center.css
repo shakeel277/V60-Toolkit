@@ -1,0 +1,6 @@
+.vault-panel,.update-center-panel{margin:12px 0;padding:16px;overflow-wrap:anywhere}
+.vault-panel h3,.update-center-panel h3{margin:0 0 8px}
+.vault-panel .btns,.update-center-panel .btns{flex-wrap:wrap}
+.update-center-version{font-size:2.1rem;font-weight:750;line-height:1.15}
+.update-center-hash{margin:8px 0;overflow-wrap:anywhere;word-break:break-word;white-space:pre-wrap}
+.update-center-guide{padding-inline-start:24px;margin:9px 0}.update-center-guide li{padding:5px 0}

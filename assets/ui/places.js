@@ -24,6 +24,7 @@ function flashHere() {
   return (S.env.mode === 'shizuku_adb' ? needRoot() : '') + `<h1 style="margin:8px 4px 4px">${t('pl_t')}</h1><p class="soft" style="margin:0 4px 14px">${t('pl_s')}${slot ? ' ' + t('pl_slot', { s: slot.slice(1).toUpperCase() }) : ''}</p>` + rows(seen.map(x => x[0] === 'kernelzip' ? row(x[1], t('pn_kernelzip'), t('ps_kernelzip'), 'place', { arg: 'kernelzip' }) : placeRow(x[0], x[1], m)).join(''))
     + (s.load ? `<h2>${t('pl_more')}</h2>` + rows(group('firmware', 'bootloader', m ? FIRMWARE.filter(k => m.has(k)).length : null) + group('lg', 'phone', m ? LGOWN.filter(k => m.has(k)).length : null) + group('rest', 'load', m ? restOf(m).length : null)) : '')
     + `<h2>${t('pl_ways')}</h2>` + rows(row('files', t('pl_unsure'), t('pl_unsure_s'), 'pickHere') + (s.load ? row('load', t('pl_several'), t('ld_many_s'), 'goLoad') : '') + row('rom', t('f_rom'), t('f_rom_this'), 'romHere'))
+    + (typeof premiumEntryRows === 'function' ? premiumEntryRows(['moduleManager','rescueCenter']) : '')
     + (s.rom || s.tools ? `<h2>${t('g_tools')}</h2>${rows((s.rom ? row('extract', t('ex_t'), t('ex_s'), 'extract') : '') + (s.tools ? row('verify', t('bc_t'), t('bc_row_s'), 'bootCheck') + row('compare', t('sd_t'), t('sd_s'), 'slotDiff') + row('chip', t('hl_t'), t('hl_row_s'), 'healthOpen') + row('kernel', t('md_m_t'), t('md_m_row_s'), 'modulesOpen') + row('logs', t('lc_t'), t('lc_row_s'), 'logcatOpen') + row('battery', t('ch_t'), t('ch_row_s'), 'chargingOpen') + row('disk', t('cln_t'), t('cln_row_s'), 'cleanerOpen') + row('wifi', t('lan_t'), t('lan_row_s'), 'lanOpen') + row('wipe', t('er_t'), t('er_s_short'), 'goErase') + row('trash', t('fr_t'), t('fr_s_short'), 'frOpen', { arg: '' }) + row('script', t('sc_t'), t('sc_label') + ', .sh', 'script') + row('logs', t('lg_here'), t('lg_s'), 'logsHere') : ''))}` : '');
 }
 function groupSheet(k) {
@@ -79,8 +80,8 @@ function offerUpdate() {
   const u = newer(), day = Math.floor(Date.now() / 864e5); if (!u || W || sheet || Admin.shown() || S.preview || $('splash') || document.hidden) return;
   if (S.offered === u.code || !u.must && S.env.set.upLater === `${u.code}:${day}`) return;
   S.offered = u.code;
-  openSheet(() => t('uo_t'), () => `<div class="upnew"><span class="logo">${LOGO_MARK}</span><div><b>${t('version', { v: h(u.version) })}</b><span class="soft">${t('uo_have', { v: h(S.env.version) })}. ${bytes(u.size)}</span></div></div>${two(u.text) ? `<div class="para" style="margin-top:14px">${para(two(u.text))}</div>` : ''}${u.must ? note('alert', '', t('uo_must'), '', true) : ''}
-    ${S.auto && !S.auto.news ? `<div style="margin-top:10px">${toggle(false, 'notice', t('uo_tell'), t('uo_tell_s'), 'newsToggle')}</div>` : ''}<div class="btns">${btn(t(S.update === 'busy' ? 'up_download' : 'uo_now'), 'install', { cls: 'main', icon: 'download', off: S.update === 'busy' })}${btn(t('uo_later'), 'upLater')}</div>`, { offer: true });
+  openSheet(() => t('uo_t'), () => `<div class="upnew premium-update"><span class="logo">${LOGO_MARK}</span><div><span class="update-eyebrow">${t('up_section')}</span><b>${t('version', { v: h(u.version) })}</b><span class="soft">${t('uo_have', { v: h(S.env.version) })}. ${bytes(u.size)}</span></div></div>${two(u.text) ? `<div class="para" style="margin-top:14px">${para(two(u.text))}</div>` : ''}${u.must ? note('alert', '', t('uo_must'), '', true) : ''}
+    ${S.auto && !S.auto.news ? `<div style="margin-top:10px">${toggle(false, 'notice', t('uo_tell'), t('uo_tell_s'), 'newsToggle')}</div>` : ''}<div class="btns">${btn(t(S.update === 'busy' ? 'up_download' : 'uo_now'), 'install', { cls: 'main', icon: 'download', off: S.update === 'busy' })}${btn(t('uo_later'), 'upLater')}</div>`, { offer: true, updateOffer: u });
 }
 
 Object.assign(JOB_END, {
@@ -102,5 +103,5 @@ Object.assign(DO, {
   placeGo() { const o = sheet.place, tw = o.src === 'copy' ? o.twin() : null, to = o.to(); need(['root', 'files', 'notify'], () => start('load', { place: o.k, items: to.map(x => tw ? { dev: x.dev, from: tw.dev } : { dev: x.dev, token: o.file.token }) }, 'load', to.map((x, i) => ({ dev: 'L:' + x.dev, name: x.name, size: tw ? tw.size : o.info[i].size })))); },
   sure: sureSheet, sureNo() { const s = sheet && sheet.asked; if (!s) return closeSheet(); sheet = s; drawSheet(true); },
   toRecovery() { closeWork(); doRestart('', 'recovery'); },
-  upLater() { const u = newer(); if (u) { S.env.set.upLater = `${u.code}:${Math.floor(Date.now() / 864e5)}`; set('upLater', S.env.set.upLater); } closeSheet(); }
+  upLater() { const u = sheet && sheet.updateOffer || newer(); if (u) { S.env.set.upLater = `${u.code}:${Math.floor(Date.now() / 864e5)}`; set('upLater', S.env.set.upLater); } closeSheet(); }
 });

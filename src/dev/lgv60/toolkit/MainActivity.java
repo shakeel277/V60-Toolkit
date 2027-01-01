@@ -163,6 +163,7 @@ public class MainActivity extends Activity implements Engine.Ui {
 
         /** Lets the user choose a place for a new file: Google Drive, another cloud, or the phone. */
         @JavascriptInterface public void create(final String id, final String name) { ask(id, new Intent(Intent.ACTION_CREATE_DOCUMENT).putExtra(Intent.EXTRA_TITLE, name), CREATE); }
+        @JavascriptInterface public void createPng(final String id, final String name) { ask(id, new Intent(Intent.ACTION_CREATE_DOCUMENT).putExtra(Intent.EXTRA_TITLE, name).setType("image/png"), CREATE); }
 
         /** Lets the user choose a file that may still be in the cloud. */
         @JavascriptInterface public void fetch(final String id) { ask(id, new Intent(Intent.ACTION_OPEN_DOCUMENT), FETCH); }
@@ -172,7 +173,7 @@ public class MainActivity extends Activity implements Engine.Ui {
                 @Override public void run() {
                     if (pickId != null) reply(pickId, null, null);
                     pickId = id;
-                    try { startActivityForResult(i.addCategory(Intent.CATEGORY_OPENABLE).setType(code == CREATE ? "application/octet-stream" : "*/*"), code); }
+                    try { startActivityForResult(i.addCategory(Intent.CATEGORY_OPENABLE).setType(i.getType() != null ? i.getType() : (code == CREATE ? "application/octet-stream" : "*/*")), code); }
                     catch (Exception e) { pickId = null; reply(id, null, new Fail("E_NO_PICKER")); }
                 }
             });
@@ -223,6 +224,8 @@ public class MainActivity extends Activity implements Engine.Ui {
         }
 
         /** Asks the launcher to put the widget on the home screen. */
+        @JavascriptInterface public void statusWidget() { runOnUiThread(new Runnable() { @Override public void run() { if (!StatusWidget.requestPin(MainActivity.this)) push("toast", "\"E_NO_WIDGET\""); } }); }
+
         @JavascriptInterface public void widget() {
             runOnUiThread(new Runnable() {
                 @Override public void run() {
@@ -322,7 +325,7 @@ public class MainActivity extends Activity implements Engine.Ui {
         if (u == null) { reply(id, null, null); return; }
         calls.execute(new Runnable() {
             @Override public void run() {
-                try { reply(id, code == PICK ? engine.picked(u, nameOf(u)) : engine.place(u, nameOf(u), sizeOf(u)), null); }
+                try { reply(id, code == PICK ? engine.picked(u, nameOf(u)) : engine.place(u, nameOf(u), sizeOf(u), code == CREATE), null); }
                 catch (Fail f) { reply(id, null, f); }
                 catch (Exception e) { reply(id, null, new Fail("E_NOT_LOCAL")); }
             }

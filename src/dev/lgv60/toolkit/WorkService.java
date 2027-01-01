@@ -38,7 +38,7 @@ public class WorkService extends Service {
     private Notification make(String t, int percent) {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), Compat.IMMUTABLE);
         return Compat.builder(this, Compat.CHANNEL).setSmallIcon(R.drawable.ic_note).setContentTitle(t).setContentIntent(open)
-            .setOngoing(true).setOnlyAlertOnce(true).setProgress(100, Math.max(0, percent), percent < 0).build();
+            .setColor(android.graphics.Color.parseColor("#007D91")).setSubText("V60 Toolkit").setContentText(percent < 0 ? "Working…" : Math.min(100, percent) + "%").setOngoing(true).setOnlyAlertOnce(true).setProgress(100, Math.max(0, percent), percent < 0).build();
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {

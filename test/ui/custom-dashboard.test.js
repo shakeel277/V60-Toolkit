@@ -1,0 +1,66 @@
+// Custom home preferences and safety checks against real loaded app modules.
+const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const ui=path.resolve(__dirname,'../../assets/ui'), html=fs.readFileSync(path.join(ui,'index.html'),'utf8');
+const ctx={console,MutationObserver:class{observe(){}},document:{documentElement:{dataset:{}},getElementById(){return null},addEventListener(){}},addEventListener(){},setTimeout,clearTimeout,requestAnimationFrame(){}};
+ctx.window=ctx;ctx.MOCK={};vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'mock.js'),'utf8'),ctx);
+const scripts=[...html.matchAll(/<script src="([^"]+\.js)"/g)].map(m=>m[1]);
+assert(scripts.includes('custom-dashboard.js'),'dashboard JS must be registered in index.html');
+assert.match(html,/href="custom-dashboard\.css"/,'dashboard CSS must be registered');
+for(const file of scripts) if(file!=='start.js')vm.runInContext(fs.readFileSync(path.join(ui,file),'utf8'),ctx,{filename:file});
+const run=s=>vm.runInContext(s,ctx), val=s=>JSON.parse(JSON.stringify(run(s)));
+(async()=>{
+  await run(`(async()=>{S.env=await call('env');S.parts.here=await call('parts');S.sel=new Set(listed(S.parts.here).map(p=>p.dev));S.history=await call('history');S.auto=await call('auto');S.did=await call('activity');S.appFiles=await call('appFiles');S.usb=await call('usb');S.downloads=[];S.cloud=merge(null);S.look.dash='commanddeck';})()`);
+  run("S.page='home'; openSheet=(title,body,o)=>{sheet={title,body,...o}}; closeSheet=()=>{sheet=null}; drawSheet=()=>{if(sheet)sheet.body()};draw=()=>{};go=p=>{S.page=p};toast=()=>{}");
+  const defaultPrefs=val('dashboardPrefs()');
+  assert.deepEqual(defaultPrefs.favorites,['backup','apps','flash','restart','deviceLab','romLab']);
+  let m=run('PAGES.home()');
+  assert.equal((m.match(/data-do="dashboardCustomize"/g)||[]).length,1);
+  assert.match(m,/data-do="dashboardGo" data-arg="apps"/);
+  assert(m.indexOf('class="bento"')<m.indexOf('class="gl kit"'),'default layout order');
+  run("DO.dashboardCustomize()");
+  assert.match(run('sheet.body()'),/Customize|Pinned shortcuts/);
+  run("DO.dashboardPin('hardwareLab');DO.dashboardMove('pin:hardwareLab:-1');DO.dashboardMove('widget:tools:-1');DO.dashboardVisible('activity');DO.dashboardVisible('news');DO.dashboardVisible('tools')");
+  assert.equal(run('S.env.set[DASH_CUSTOM_KEY]'),undefined,'draft edits must remain local to sheet until Save');
+  assert.equal(run("sheet.dashboardDraft.hidden.includes('tools')"),false,'all tools cannot be hidden');
+  run("DO.dashboardSave()");
+  await new Promise(resolve=>setTimeout(resolve,12));
+  const saved=val('dashboardPrefs()');assert.deepEqual(saved.order.slice(0,2),['tools','summary']);
+  assert.equal(saved.favorites.at(-2),'hardwareLab');assert.deepEqual(saved.hidden,['activity','news']);
+  m=run('PAGES.home()');assert(m.indexOf('class="gl kit"')<m.indexOf('class="bento"'));assert.doesNotMatch(m,/class="gl dids pad"/);
+  assert.match(m,/data-do="dashboardGo" data-arg="hardwareLab"/);
+  run("DO.dashboardCustomize();DO.dashboardDefaults();closeSheet()");
+  assert.deepEqual(val('dashboardPrefs()'),saved,'cancelled restore defaults changes nothing');
+  run("DO.dashboardGo('apps')");assert.equal(run('S.page'),'apps','favorite opens standalone Apps & data page');run("S.page='home'");
+  // Existing owner gates are enforced both in rendering and when a favorite is invoked.
+  run("S.cloud=merge({switches:{apps:false,deviceLab:false,romLab:false,other:false,tools:false}})");
+  m=run('PAGES.home()');assert.doesNotMatch(m,/data-do="dashboardGo" data-arg="(?:apps|deviceLab|romLab|cable|terminal)"/);
+  run("DO.dashboardGo('apps');DO.dashboardGo('__proto__');DO.dashboardGo('nonexistent')");
+  assert.equal(run('S.page'),'home');
+  run("DO.dashboardCustomize();DO.dashboardPin('apps');DO.dashboardPin('apps')");
+  assert.equal(run('sheet.dashboardDraft.favorites.includes("apps")'),false,'disabled item cannot be re-pinned');
+  run('closeSheet();DO.dashboardGo("flash")');assert.equal(run('S.flashTab'),'here');assert.equal(run('S.page'),'flash');
+  assert.equal(run("calls.filter(x=>['flash','reboot','backup','restore','usbConnect'].includes(x[0])).length"),0,'favorites must not start operations');
+  run("S.page='home';S.cloud=merge({notice:{on:true,kind:'warn',text:{en:'Important warning',ur:'Zaroori warning'},url:''},update:{version:'9.0',code:99,sha256:'a'.repeat(64),file:'V60-Toolkit-99.apk',size:1234,text:{en:'Update message'}}});S.env.v60=false;S.env.set[DASH_CUSTOM_KEY]=JSON.stringify({v:1,order:['details','tools','tools','__proto__'],hidden:['summary','activity','news','details','tools','bad'],favorites:['flash','flash','unknown']})");
+  assert.deepEqual(val('dashboardPrefs().favorites'),['flash']);
+  assert.deepEqual(val('dashboardPrefs().order'),['details','tools','summary','activity','news']);
+  m=run('PAGES.home()');assert.match(m,/Important warning/);assert.match(m,/Update message/);assert.match(m,/data-do="install"/);assert.match(m,/class="gl kit"/);assert.doesNotMatch(m,/class="bento"|class="gl dids pad"|cc-details/);
+  const prior=val('dashboardPrefs()');
+  run("S.cloud=merge({switches:{customDashboard:false}})");
+  m=run('PAGES.home()');assert.doesNotMatch(m,/data-do="dashboardCustomize"|data-do="dashboardGo"/);assert.match(m,/cc-nav-grid/);assert.match(m,/class="bento"/);
+  run("DO.dashboardCustomize();DO.dashboardGo('backup')");assert.equal(run('sheet'),null);assert.equal(run('S.page'),'home');
+  assert.deepEqual(val('dashboardPrefs()'),prior,'owner temporarily disabling customization must preserve saved local preferences');
+  run('S.cloud=merge(null)');
+  for(const id of ['snapshotLab','smartDownloads','setupWizard','offlineGuides','smartRom','discoveryMode']) {
+    assert.equal(run(`dashboardAllowed('${id}')`),true,'new feature favorite available: '+id);
+    run(`S.cloud=merge({switches:{${id}:false}})`);
+    assert.equal(run(`dashboardAllowed('${id}')`),false,'owner gate for '+id);
+    run('S.cloud=merge(null)');
+  }
+  run('DO.dashboardCustomize();DO.dashboardDefaults();DO.dashboardSave()');
+  assert.deepEqual(val('dashboardPrefs()'),defaultPrefs);
+  run("S.env.set[DASH_CUSTOM_KEY]='not json';S.lang='ur';S.look.dash='ring'");assert.deepEqual(val('dashboardPrefs()'),defaultPrefs);
+  m=run('PAGES.home()');assert.match(m,/Pasandeeda tools/);assert.equal((m.match(/data-do="dashboardCustomize"/g)||[]).length,1);
+  run("S.preview=merge(null)");m=run('PAGES.home()');assert.doesNotMatch(m,/data-do="dashboardCustomize"/);run('DO.dashboardCustomize()');assert.equal(run('sheet'),null);
+  console.log('Custom dashboard: pin/unpin, reorder/visibility, local save and cancel, owner gates, mandatory notices, reset, Urdu — PASS');
+})().catch(e=>{console.error(e);process.exitCode=1});

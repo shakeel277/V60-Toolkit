@@ -45,22 +45,6 @@
    "url": "https:\/\/chat.whatsapp.com\/JCJh4ai1LYZAI7bbNQWkcy"
   },
   {
-   "icon": "discord",
-   "title": {
-    "en": "Discord server",
-    "ur": "Discord server"
-   },
-   "url": "https:\/\/discord.gg\/sncvNaCHw"
-  },
-  {
-   "icon": "youtube",
-   "title": {
-    "en": "ROM reviews",
-    "ur": "ROM reviews"
-   },
-   "url": "https:\/\/www.youtube.com\/@faisugaming69"
-  },
-  {
    "icon": "telegram",
    "title": {
     "en": "Message Dark",
@@ -79,10 +63,10 @@
   "on": false,
   "kind": "info",
   "text": {
-   "en": "",
-   "ur": ""
+   "en": "🎉 Happy New Year 2027!🎉\n\nHello Everyone!\nMay Allah bless you all with happiness and success this year. Ameen 🤲\n\n🙏 Please support us, share our apps & website.\n\n📱 Apps: V60 Toolkit | V60 Dark ROM | ROM Crash Logger | Module Finder\n\n⚡ Download now & give your review in Community ✍️\nYour review is a big support for us ❤️",
+   "ur": "🎉 Happy New Year 2027!🎉\n\nAssalam-o-Alaikum dosto!\nAllah Pak ap sab ko is saal hamesha khush rakhe. Ameen 🤲\n\nHamari team ki taraf se Happy New Year!\n\n🙏 Dosto, hamary apps aur website ko support karo, share karo.\n\n📱 Apps: V60 Toolkit | V60 Dark ROM | ROM Crash Logger | Module Finder\n\n⚡ Download karke Community me Review lazmi dal do ✍️\nApka review hamari bari support hai ❤️\n"
   },
-  "url": ""
+  "url": "https:\/\/www.lgv60.dev\/"
  },
  "policies": [
   {
@@ -158,6 +142,6 @@
   "load": true
  },
  "v": 1,
- "rev": 1,
- "time": 1798741891351
+ "rev": 2,
+ "time": 1798791195545
 }

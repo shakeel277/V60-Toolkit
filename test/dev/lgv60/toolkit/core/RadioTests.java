@@ -14,10 +14,17 @@ public class RadioTests {
     static void run(final LocalShell sh) throws Exception {
         StartupLookTests.run();
         System.out.println("Colours of the designs");
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("data-theme=(\\w+)\\]\\{[^}]*?--bg:([^;]+);").matcher(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/ui/style.css")), "UTF-8"));
-        java.util.Set<String> themes = new java.util.HashSet<>();
-        while (m.find()) { themes.add(m.group(1)); if (Tint.parse(m.group(2), 7) == 7) throw new Exception("colour of " + m.group(1)); }
-        Tests.ok(themes.size() == 16 && Tint.parse("#000", 7) == 0xff000000 && Tint.parse("#0f1d33", 7) == 0xff0f1d33 && Tint.parse("", 7) == 7 && Tint.parse("black", 7) == 7, "all sixteen are readable, the short form too, and nonsense does no harm");
+        String css = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/ui/style.css")), "UTF-8");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\[data-theme=(\\w+)\\]\\s*\\{[^}]*?--bg\\s*:\\s*([^;}]+)").matcher(css);
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        while (m.find()) {
+            seen.add(m.group(1));
+            if (Tint.parse(m.group(2).trim(), 7) == 7) throw new AssertionError("Invalid colour of " + m.group(1));
+        }
+        java.util.Set<String> expected = new java.util.HashSet<String>(java.util.Arrays.asList("classy", "frost", "liquid", "aurora", "ember", "rose", "circuit", "carbon", "pearl", "prism", "mint", "sky", "obsidian", "matrix", "command", "commandlight"));
+        expected.removeAll(seen);
+        Tests.ok(expected.isEmpty(), "all shipped designs have readable backgrounds; missing: " + expected);
+        Tests.ok(Tint.parse("#000", 7) == 0xff000000 && Tint.parse("#0f1d33", 7) == 0xff0f1d33 && Tint.parse("", 7) == 7 && Tint.parse("black", 7) == 7, "short and long hex are readable, and nonsense does no harm");
 
         System.out.println("IMEI help");
         Tests.ok(Radio.imei(parcel("356938035643809")) == Boolean.TRUE, "a number is seen, and only that there is one");
